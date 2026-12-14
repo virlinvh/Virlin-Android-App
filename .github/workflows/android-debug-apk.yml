@@ -1,0 +1,62 @@
+name: Android debug APK
+
+# Builds a debug APK on every push and uploads it as a downloadable run artifact.
+# Open the run on the repository's Actions tab and download "virlin-debug-apk-…" under Artifacts.
+on:
+  push:
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'desktop/**'
+  workflow_dispatch:
+
+concurrency:
+  group: android-debug-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  assemble-debug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
+
+      - name: Set up Gradle (with cache)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Name the APK after the commit
+        id: apk
+        run: |
+          apk=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
+          short=${GITHUB_SHA::7}
+          out="app/build/outputs/apk/debug/Virlin-debug-${short}.apk"
+          mv "$apk" "$out"
+          echo "path=$out" >> "$GITHUB_OUTPUT"
+          echo "short=$short" >> "$GITHUB_OUTPUT"
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: virlin-debug-apk-${{ steps.apk.outputs.short }}
+          path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+          retention-days: 30

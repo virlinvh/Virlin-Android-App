@@ -2047,3 +2047,14 @@ Done - extend that table column-wise and row-wise - I don't want to see the popu
 - Tests: new VirlinProjectImportTest (6, pass); BulkCreationDialogUiTest and PopupViewportUiTest bulk cases moved to the workstream dialog. No schema change.
 - Verified on emulator-5556: exported Virlin Development, imported via + Project > Import (preview, counts, name), new project matched original (5 workstreams same states, 18 tasks, capture, notes). Test project deleted, export removed, DB counts/files restored; orphan flashcards + note position prefs left by the app's existing project delete removed by hand.
 - APK releases\Virlin-import-20261114-1444.apk.
+
+## 2026-12-14 CI: debug APK build on GitHub Actions
+
+**Requested by:** User (wants a downloadable debug APK after each change).
+
+- New `.github/workflows/android-debug-apk.yml`: on every push (docs, Markdown and `desktop/`
+  changes excluded) and on manual dispatch, sets up JDK 17 and the Android SDK
+  (platform 36, build-tools 35.0.0), runs `./gradlew :app:assembleDebug`, and uploads
+  `Virlin-debug-<short sha>.apk` as the run artifact `virlin-debug-apk-<short sha>` (kept 30 days).
+- No app code, Gradle file or golden screenshot changed. `gradlew` stays mode 100644 in Git;
+  the workflow makes it executable on the runner.
