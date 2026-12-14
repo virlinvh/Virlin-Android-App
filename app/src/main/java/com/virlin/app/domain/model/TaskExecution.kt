@@ -41,10 +41,38 @@ fun Task.executionStream(): WorkStream {
         externalActorId = activity.actorId, tool = activity.tool, waitingFor = activity.instruction)
 }
 
-/** Live queues contain exact task executions plus explicit task-less compatibility activity. */
-fun executionItems(streams: List<WorkStream>, tasks: List<Task>): List<WorkStream> =
-    streams.filter { stream -> (ExecutionEligibility.isLeaf(stream.id, tasks) || tasks.none { it.workStreamId == stream.id && it.execution != null }) && (stream.state != WorkStreamState.READY || tasks.none {
-        it.workStreamId == stream.id && it.execution != null && !it.status.isTerminal
-    }) } + tasks.filter { it.execution != null && ExecutionEligibility.isLeaf(it.id, tasks) }.map { task ->
-        task.executionStream().copy(title = streams.firstOrNull { it.id == task.workStreamId }?.title ?: task.title)
+/**
+ * Live queues contain exact task executions plus explicit task-less compatibility activity.
+ * Indexed O(n) — nested scans were O(n²) and froze Now/Projects after large bulk imports.
+ */
+fun executionItems(streams: List<WorkStream>, tasks: List<Task>): List<WorkStream> {
+    val parentIds = HashSet<String>(tasks.size)
+    val streamsWithTasks = HashSet<String>()
+    val streamsWithExecuted = HashSet<String>()
+    val streamsWithActiveExecuted = HashSet<String>()
+    val streamTitle = HashMap<String, String>(streams.size)
+    for (stream in streams) streamTitle[stream.id] = stream.title
+    for (task in tasks) {
+        task.parentTaskId?.let(parentIds::add)
+        val ws = task.workStreamId ?: continue
+        streamsWithTasks += ws
+        if (task.execution != null) {
+            streamsWithExecuted += ws
+            if (!task.status.isTerminal) streamsWithActiveExecuted += ws
+        }
     }
+    val keptStreams = streams.filter { stream ->
+        val isLeaf = stream.id !in streamsWithTasks
+        val noExecutedChild = stream.id !in streamsWithExecuted
+        (isLeaf || noExecutedChild) &&
+            (stream.state != WorkStreamState.READY || stream.id !in streamsWithActiveExecuted)
+    }
+    val taskItems = ArrayList<WorkStream>(tasks.size)
+    for (task in tasks) {
+        if (task.execution == null || task.id in parentIds) continue
+        taskItems += task.executionStream().copy(
+            title = task.workStreamId?.let { streamTitle[it] } ?: task.title
+        )
+    }
+    return keptStreams + taskItems
+}

@@ -13,6 +13,7 @@ data class BulkNode(val name: String, val children: List<BulkNode> = emptyList()
             "projects" -> listOf("Project", "Workstream", "Task")
             "workstreams" -> listOf("Workstream", "Task")
             "tasks" -> listOf("Task")
+            "subtasks" -> listOf("Subtask")
             else -> emptyList()
         }
         return listOf("${"    ".repeat(depth)}${types.getOrNull(depth) ?: "Subtask"}: $name") +
@@ -148,17 +149,25 @@ object BulkHierarchy {
     }
 
     val example = """{"version":2,"items":[{"name":"Phase 01","children":[{"name":"Project management","children":[{"name":"Implement Save and Save As"}]}]}]}"""
+
+    /** Paste field stays small so Compose/IME stay responsive; large trees use file import. */
+    const val PASTE_EDITOR_SOFT_LIMIT = 8_000
+
+    fun previewLines(source: String, rootType: String): List<String> =
+        parse(source).flatMap { it.preview(rootType = rootType) }
+
     fun prompt(rootType: String = "workstreams") = """
-        Extract ONLY the explicitly named outline items from my information. This is outline extraction, NOT task planning or requirement extraction.
-        Return only valid JSON, without Markdown fences or commentary. Use this format:
+        Extract the explicitly named outline hierarchy from my information for Virlin bulk import. This is outline extraction, NOT task planning or requirement extraction.
+        Return only valid JSON, without Markdown fences or commentary. Use this nested format (children are allowed and expected when the source has nesting):
         $example
         ${when (rootType) {
-            "projects" -> "Top-level items become new projects. Their children become workstreams, then tasks, then subtasks."
-            "tasks" -> "Top-level items become tasks in the selected destination. Their children become subtasks."
-            "subtasks" -> "Top-level items become subtasks under the selected task or subtask. Their children become deeper subtasks. Do not repeat the existing parent as an item."
-            else -> "Top-level items become workstreams in the selected existing project. Their children become tasks; deeper children become subtasks."
+            "projects" -> "Top-level items become new projects. Nested children become workstreams, then tasks, then subtasks — create the full tree in one import."
+            "tasks" -> "Top-level items become tasks in the selected destination. Nested children become subtasks (and deeper subtasks). Create the full subtree in one import."
+            "subtasks" -> "Top-level items become subtasks under the selected task or subtask. Nested children become deeper subtasks. Do not repeat the existing parent as an item. Create the full subtree in one import."
+            else -> "Top-level items become workstreams in the selected existing project. Nested children become tasks; deeper children become subtasks — create the full tree under this project in one import (do not stop at phase titles alone when the source lists tasks/steps under them)."
         }} Preserve source order and parent-child relationships. The destination is selected in Virlin, never in the JSON.
         Include only explicit phase, stage, chapter, section or step titles, and explicitly listed procedural steps. Keep titles close to their source wording; remove Markdown decoration only. Preserve numbering when present.
+        When a phase (or other outline heading) contains explicitly named child steps/tasks/subtasks in the source, put those children under that item's "children" array so Virlin can create them together.
         EXCLUDE descriptions, explanatory paragraphs, goals, acceptance criteria, capability lists, technology lists, examples, architecture diagrams and their labels, constraints, exclusions, future possibilities and instructions addressed to an AI. Numbering or bullets alone do not make a description or capability a procedural step.
         Also exclude supporting document filenames, status tables/entries, decision records, and embedded AI prompt templates and their headings. Include explicitly named modules, milestones, categories and topics only when they belong to the actual outline.
         Never convert prose into tasks, split a description into actions, summarize descriptions as titles, or invent headings such as "Phase Scope Exclusions". A heading with only descriptive content is a leaf: omit children rather than generating them.
@@ -166,8 +175,8 @@ object BulkHierarchy {
         For example, a source containing "PHASE 01 — APPLICATION FOUNDATION", "1. PRIMARY OBJECTIVE" followed by goals and a list of capabilities, and "2. ARCHITECTURAL PRINCIPLE" followed by explanatory prose or a diagram must return only:
         {"version":2,"items":[{"name":"PHASE 01 — APPLICATION FOUNDATION","children":[{"name":"1. PRIMARY OBJECTIVE"},{"name":"2. ARCHITECTURAL PRINCIPLE"}]}]}
         If instead the source explicitly contains "Step 1 — Create workspace" and "Step 2 — Configure build", include those step titles in their stated parent, but omit the descriptions beneath them. The format example above illustrates schema only; do not copy its example names into the output.
-        Use only name and optional children. No IDs, metadata or destination fields. Maximum $MAX_ITEMS total items including ALL descendants, six levels in the imported hierarchy, 250,000 characters of JSON. Names must be 1–200 characters on one line; no duplicate sibling names.
-        If these limits are exceeded, ask me to split the source at complete phase boundaries; never silently truncate. Otherwise return exactly one parseable JSON object, without surrounding quotes, Markdown fences, trailing commas, extra closing braces or characters after its final brace. Silently verify balanced brackets, correct JSON escaping, every node's source support, and preservation of all eligible outline items before responding.
+        Use only "name" and optional "children". No IDs, metadata or destination fields. Maximum $MAX_ITEMS total items including ALL descendants, six levels in the imported hierarchy, 250,000 characters of JSON. Names must be 1–200 characters on one line; no duplicate sibling names.
+        If these limits are exceeded, ask me to split the source at complete phase boundaries; never silently truncate. Otherwise return exactly one parseable JSON object, without surrounding quotes, Markdown fences, trailing commas, extra closing braces or characters after its final brace. Silently verify balanced brackets, correct JSON escaping, every node's source support, nesting preserved where the source states it, and preservation of all eligible outline items before responding.
         Information to convert:
         [Paste my information here]
     """.trimIndent()

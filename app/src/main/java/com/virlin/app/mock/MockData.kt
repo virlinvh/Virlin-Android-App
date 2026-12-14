@@ -6,12 +6,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 
 object MockData {
+    /**
+     * DEBUG demo fixture only ([com.virlin.app.domain.DemoSeed]).
+     * Keep a single project — Virlin Development — for feature work; it is normal Room data
+     * and remains fully deletable. Never seed Psychology / MBA / App Fix / etc.
+     */
     val projects = listOf(
         Project("p1", "Virlin Development"),
-        Project("p2", "MBA Project"),
-        Project("p3", "Psychology"),
-        Project("p4", "App Fix"),
-        Project("p5", "IFET Skills Lab")
     )
 
     private val _streams = MutableStateFlow<List<WorkStream>>(emptyList())
@@ -26,24 +27,13 @@ object MockData {
     }
 
     private fun generateMockStreams() {
-        val initialStreams = mutableListOf(
-            WorkStream("s1", "Psychology", "Unit 23 · Question 17", "p3", StreamState.FOCUS, 120, 0, 0, null, false, "Complete Q17 answer"),
-            WorkStream("s2", "Antigravity", "App Fix · Authentication redirect", "p4", StreamState.NEEDS_YOU, null, 0, 0, 0, false, null),
-            WorkStream("s3", "Claude · Virlin", "Navigation · Route structure decision", "p1", StreamState.NEEDS_YOU, null, 0, 0, -60, true, null),
+        _streams.value = listOf(
+            WorkStream("s3", "Claude · Virlin", "Navigation · Route structure decision", "p1", StreamState.FOCUS, 120, 0, 0, null, false, "Decide route structure"),
             WorkStream("s4", "Claude · Virlin", "Navigation implementation", "p1", StreamState.PROCESSING, null, 258, 0, 102, false, null),
-            WorkStream("s5", "Codex · MBA Research", "Methodology research", "p2", StreamState.PROCESSING, null, 461, 0, 199, false, null),
             WorkStream("s6", "Build · Release APK", "Android build pipeline", "p1", StreamState.PROCESSING, null, 128, 0, null, false, null),
-            WorkStream("s7", "Notion Transfer", "Move Skills Lab notes", "p5", StreamState.READY, 300, 0, 0, null, false, null),
-            WorkStream("s8", "Psychology Notes", "Review Unit 22", "p3", StreamState.READY, 600, 0, 0, null, false, null),
             WorkStream("s9", "Cloud Sync", "Database migration", "p1", StreamState.BLOCKED, null, 0, 0, null, false, null, "Waiting for authentication credentials"),
-            WorkStream("s10", "Design Review", "Typography updates", "p1", StreamState.SNOOZED, null, 0, 0, null, false, null)
+            WorkStream("s10", "Design Review", "Typography updates", "p1", StreamState.SNOOZED, null, 0, 0, null, false, null),
         )
-        for (i in 11..45) {
-            initialStreams.add(
-                WorkStream("s", "Task ", "Description ", "p1", StreamState.PAUSED, null, 0, 0, null, false, null)
-            )
-        }
-        _streams.value = initialStreams
     }
 
     private fun generateMockCaptures() {

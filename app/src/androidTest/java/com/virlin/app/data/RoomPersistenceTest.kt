@@ -248,7 +248,10 @@ class RoomPersistenceTest {
         val r = reload()
         assertFalse(DemoSeed.applyIfEmpty(db, t0.plusSeconds(120)))
         assertEquals(n, db.workStreams().count()); assertEquals(tasks, db.tasks().all().size)
-        assertEquals("t_nl", r.getStream("s4")!!.activeTaskId); assertNull(r.getStream("s8")!!.projectId)
+        assertEquals("t_nl", r.getStream("s4")!!.activeTaskId)
+        assertEquals("Virlin Development", r.getProject("p1")!!.title)
+        assertNull(r.getStream("s8"))
+        assertNull(r.getProject("p3"))
     }
 
     // ================================================================ 26–28: reconciliation after downtime
