@@ -50,7 +50,6 @@ fun StreamsScreen(navController: NavController) {
     val hierarchy: com.virlin.app.ui.hierarchy.HierarchyViewModel =
         androidx.lifecycle.viewmodel.compose.viewModel()
     val snapshot by hierarchy.snapshot.collectAsState()
-    val now by rememberSecondTicker()
     var tasksView by rememberSaveable { mutableStateOf(true) }
     var sessions by remember { mutableStateOf(emptyList<com.virlin.app.domain.model.FocusSession>()) }
     LaunchedEffect(snapshot.streams, snapshot.tasks) { sessions = hierarchy.allFocusSessions() }
@@ -59,6 +58,11 @@ fun StreamsScreen(navController: NavController) {
     var filterName by rememberSaveable { mutableStateOf(ProjectDirectoryFilter.ALL.name) }
     val filter = ProjectDirectoryFilter.entries.firstOrNull { it.name == filterName }
         ?: ProjectDirectoryFilter.ALL
+    // Live clock only when a status filter needs due/elapsed timing — never rebuild the All
+    // project directory once per second after a large import.
+    val liveClock = filter != ProjectDirectoryFilter.ALL
+    val tick by rememberSecondTicker()
+    val now = if (liveClock) tick else java.time.Instant.EPOCH
     var addingProject by rememberSaveable { mutableStateOf(false) }
     var pickingFilter by remember { mutableStateOf(false) }
     if (addingProject || pickingFilter) com.virlin.app.ui.hierarchy.HideProjectOrb()
@@ -69,21 +73,19 @@ fun StreamsScreen(navController: NavController) {
 
     val summaries = remember(snapshot) { hierarchy.projectSummaries(snapshot) }
     val matchingWork = remember(snapshot, sessions, filter, searchQuery, now) {
-        DirectoryWorkProjection.items(snapshot.projects, snapshot.streams, snapshot.tasks,
+        if (filter == ProjectDirectoryFilter.ALL) emptyList()
+        else DirectoryWorkProjection.items(snapshot.projects, snapshot.streams, snapshot.tasks,
             sessions, filter, searchQuery, now)
     }
 
     // A project's status is its WorkStreams' status, read from the domain's own projection.
     // Nothing here is inferred from a progress percentage.
-    val items = remember(summaries, snapshot, searchQuery, filter, now) {
+    val items = remember(summaries, matchingWork, searchQuery, filter) {
         summaries.asSequence()
             .filter { summary ->
                 if (filter == ProjectDirectoryFilter.ALL)
                     searchQuery.isBlank() || summary.project.title.contains(searchQuery, ignoreCase = true)
                 else matchingWork.any { it.project?.id == summary.project.id }
-            }
-            .filter { summary ->
-                filter == ProjectDirectoryFilter.ALL || matchingWork.any { it.project?.id == summary.project.id }
             }
             .map { summary ->
                 ProjectDirectoryItem(

@@ -95,9 +95,21 @@ class HierarchyViewModel(
 
     data class ProjectSummary(val project: Project, val streamCount: Int, val progress: ProgressLabel)
 
-    fun projectSummaries(s: Snapshot): List<ProjectSummary> = s.projects.map { p ->
-        ProjectSummary(p, s.streams.count { it.projectId == p.id },
-            ProgressCalculator.ofProject(s.tasks, s.streams, p.id).toLabel(compact = true))
+    fun projectSummaries(s: Snapshot): List<ProjectSummary> {
+        // Index once — ofProject(allTasks) per project was O(projects × tasks) and froze Streams.
+        val streamsByProject = s.streams.groupBy { it.projectId }
+        val tasksByStream = s.tasks.groupBy { it.workStreamId }
+        val standaloneByProject = s.tasks.filter { it.workStreamId == null }.groupBy { it.projectId }
+        return s.projects.map { p ->
+            val streams = streamsByProject[p.id].orEmpty()
+            val scopedTasks = ArrayList<com.virlin.app.domain.model.Task>(
+                streams.sumOf { tasksByStream[it.id].orEmpty().size } + standaloneByProject[p.id].orEmpty().size
+            )
+            streams.forEach { scopedTasks += tasksByStream[it.id].orEmpty() }
+            scopedTasks += standaloneByProject[p.id].orEmpty()
+            ProjectSummary(p, streams.size,
+                ProgressCalculator.ofProject(scopedTasks, streams, p.id).toLabel(compact = true))
+        }
     }
 
     data class StreamSummary(val stream: WorkStream, val progress: ProgressLabel, val currentTask: Task?)

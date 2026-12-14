@@ -60,6 +60,20 @@ managed bytes consistently; partial imports must be cleaned up.
 Only the declared attachment, voice and cached Note-PDF roots are FileProvider-shareable. Project
 icons and map appearance are private application state and must not be exposed through FileProvider.
 
+## Portable project packages (`.virlin`)
+
+Live project data (Room + managed media) stays in app-private storage. Portable backups are
+`.virlin` ZIP packages (`application/vnd.virlin.project+zip`) written through the system document
+picker. Project Settings → Storage & export can:
+
+- Choose a **Virlin library folder** once (`OpenDocumentTree` + persistable URI).
+- **Save as…** via `ACTION_CREATE_DOCUMENT` (shows the exact folder/file location).
+- **Update saved copy** when a project already has a remembered URI.
+- Remember each project's last saved path/label in `VirlinLibraryStore` (SharedPreferences).
+
+Timing modes `KEEP` / `RESET` are written into the package only; the live project is never mutated
+by export. Import restores structure, media and history; reset mode clears time spent in the file.
+
 ## Existing PDF distinction
 
 `AttachmentKind.PDF` identifies PDFs inside the generic Capture File system. The enabled mind-map

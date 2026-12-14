@@ -34,9 +34,10 @@ import com.virlin.app.domain.VirlinGraph
 import com.virlin.app.domain.action.ActionResult
 import com.virlin.app.domain.action.BulkHierarchy
 import com.virlin.app.domain.action.CreateTask
-import com.virlin.app.domain.action.PhaseImportPrompt
 import com.virlin.app.domain.model.ExecutionPreference
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Task and subtask creation stays within the app viewport, including every choice and preview. */
 @Composable
@@ -50,15 +51,21 @@ internal fun TaskCreationSheet(
     bulkDestination: CreateTask?,
     errorMessage: String?
 ) {
+    val bulkPromptRoot = if (bulkDestination?.parentTaskId != null) "subtasks" else "tasks"
+    val bulkAiPrompt = remember(bulkPromptRoot) { BulkHierarchy.prompt(bulkPromptRoot) }
     var bulk by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
-    var input by rememberSaveable { mutableStateOf("") }
+    // Large JSON must not live in rememberSaveable / a hot TextField — that freezes Compose.
+    var sourceText by remember { mutableStateOf("") }
+    var pasteDraft by remember { mutableStateOf("") }
+    var loadedFileName by rememberSaveable { mutableStateOf<String?>(null) }
     var after by rememberSaveable { mutableStateOf(siblings.lastOrNull()?.id) }
     var mode by rememberSaveable { mutableStateOf(StreamExecutionMode.INHERIT) }
     var choosing by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<List<String>?>(null) }
     var recognized by remember { mutableStateOf<BulkHierarchy.RecognizedInput?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var parsing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
@@ -69,8 +76,30 @@ internal fun TaskCreationSheet(
     val ink = Color(0xFF263247)
     val muted = Color(0xFF647089)
     val line = Color(0xFFE0E4EB)
-    val dismiss = { if (!busy) onDismiss() }
-    val canContinue = if (bulk) input.isNotBlank() else name.isNotBlank()
+    val dismiss = { if (!busy && !parsing) onDismiss() }
+    val canContinue = if (bulk) sourceText.isNotBlank() || pasteDraft.isNotBlank() else name.isNotBlank()
+    fun runTaskPreview(raw: String) {
+        if (raw.isBlank() || parsing || busy) return
+        scope.launch {
+            parsing = true; error = null
+            val result = withContext(Dispatchers.Default) {
+                runCatching {
+                    val recognizedInput = BulkHierarchy.recognize(raw)
+                    recognizedInput to recognizedInput.nodes.flatMap { it.preview(rootType = bulkPromptRoot) }
+                }
+            }
+            result.onSuccess { (recognizedInput, lines) ->
+                recognized = recognizedInput
+                sourceText = recognizedInput.json
+                preview = lines
+            }.onFailure {
+                recognized = null
+                preview = null
+                error = it.message ?: "Could not read that task outline."
+            }
+            parsing = false
+        }
+    }
     BackHandler { if (choosing != null) choosing = null else if (preview != null) preview = null else dismiss() }
 
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .32f)).testTag("add_task_overlay")) {
@@ -153,18 +182,21 @@ internal fun TaskCreationSheet(
                                 Text("Bulk import format", fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold, color = ink)
                                 Spacer(Modifier.height(8.dp))
-                                Text("Paste an outline with one task per line. Indent to create subtasks, or paste the existing JSON hierarchy. Up to ${BulkHierarchy.MAX_ITEMS} items including children.",
+                                Text("Paste an outline with one task per line. Indent to create subtasks, or paste nested JSON. One import can create the full tree under this destination. Up to ${BulkHierarchy.MAX_ITEMS} items including children.",
                                     color = muted, fontSize = 13.sp)
                                 Spacer(Modifier.height(12.dp))
                                 Text("- Build release APK\n  - Check signing\n  - Test on Pixel 8\n- Prepare release notes",
                                     Modifier.fillMaxWidth().background(Color(0xFFF4F6F7), RoundedCornerShape(12.dp))
                                         .padding(14.dp), color = ink, fontSize = 12.sp)
                                 Spacer(Modifier.height(8.dp))
-                                Text("JSON is also accepted:", color = muted, fontSize = 12.sp)
-                                Text("{\"version\":2,\"items\":[{\"name\":\"First task\"}]}",
+                                Text("JSON with children is also accepted:", color = muted, fontSize = 12.sp)
+                                Text(BulkHierarchy.example,
                                     Modifier.fillMaxWidth().background(Color(0xFFF4F6F7), RoundedCornerShape(12.dp))
                                         .padding(14.dp), color = ink, fontSize = 12.sp)
-                                TextButton(onClick = { clipboard.setText(AnnotatedString(PhaseImportPrompt.text)) }) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(bulkAiPrompt, color = muted, fontSize = 12.sp, lineHeight = 18.sp,
+                                    modifier = Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState()))
+                                TextButton(onClick = { clipboard.setText(AnnotatedString(bulkAiPrompt)) }) {
                                     Text("Copy AI instructions", color = greenInk)
                                 }
                             }
@@ -190,41 +222,78 @@ internal fun TaskCreationSheet(
                                 }
                             } else if (preview == null) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Paste a task outline", Modifier.weight(1f), color = muted, fontSize = 13.sp)
-                                    Text("Text or JSON", color = muted, fontSize = 12.sp)
+                                    Text("Import hierarchy", Modifier.weight(1f), color = muted, fontSize = 13.sp)
+                                    Text("File · text · JSON", color = muted, fontSize = 12.sp)
                                     IconButton(onClick = { choosing = "help" }) {
                                         Icon(Icons.Outlined.Info, "Import format and AI prompt", tint = muted)
                                     }
                                 }
-                                OutlinedTextField(input, { input = it; error = null; recognized = null },
+                                Spacer(Modifier.height(8.dp))
+                                BulkJsonFileChooser(
+                                    accent = greenInk, wash = wash, ink = ink, muted = muted,
+                                    enabled = !busy && !parsing, loadedName = loadedFileName,
+                                    onLoaded = { loaded ->
+                                        loadedFileName = loaded.displayName
+                                        pasteDraft = ""
+                                        runTaskPreview(loaded.text)
+                                    },
+                                    onError = { error = it; preview = null; recognized = null },
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Text("or paste a smaller outline / JSON", color = muted, fontSize = 12.sp)
+                                Spacer(Modifier.height(6.dp))
+                                OutlinedTextField(pasteDraft, {
+                                    pasteDraft = it
+                                    sourceText = it
+                                    loadedFileName = null
+                                    error = null
+                                    recognized = null
+                                },
                                     placeholder = { Text("One task per line. Indent for subtasks.", color = muted) },
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 220.dp),
-                                    minLines = 4, enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 220.dp)
+                                        .testTag("bulk_json_paste"),
+                                    minLines = 4, enabled = !busy && !parsing,
                                     shape = RoundedCornerShape(12.dp),
                                     colors = OutlinedTextFieldDefaults.colors(
                                         focusedBorderColor = greenInk, unfocusedBorderColor = line,
                                         cursorColor = greenInk))
                                 Spacer(Modifier.height(8.dp))
-                                Text("Up to ${BulkHierarchy.MAX_ITEMS} items including children. Preview before adding.",
+                                Text("Up to ${BulkHierarchy.MAX_ITEMS} items · prefer Choose JSON file for large trees.",
                                     fontSize = 12.sp, color = muted)
+                                if (parsing) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("Building preview…", fontSize = 12.sp, color = muted)
+                                }
                                 Spacer(Modifier.height(12.dp))
                                 TaskOptionRow("Execution", if (mode == StreamExecutionMode.INHERIT)
                                     "Inherit · ${defaultExecution.label()}" else mode.label(), greenInk, wash, line) {
                                     choosing = "execution"
                                 }
                             } else {
-                                Text("Preview · ${preview!!.size} ${if (preview!!.size == 1) "item" else "items"}", fontSize = 17.sp,
+                                val previewItems = preview.orEmpty()
+                                Text("Preview · ${previewItems.size} ${if (previewItems.size == 1) "item" else "items"}", fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold, color = ink)
                                 Spacer(Modifier.height(10.dp))
-                                Text("${recognized?.format ?: "Input"} recognized · ${recognized?.nodes?.size ?: 0} top-level tasks",
-                                    color = greenInk, fontSize = 12.sp)
+                                Text(
+                                    buildString {
+                                        append("${recognized?.format ?: "Input"} recognized · ${recognized?.nodes?.size ?: 0} top-level")
+                                        loadedFileName?.let { append(" · from $it") }
+                                    },
+                                    color = greenInk, fontSize = 12.sp,
+                                )
                                 Spacer(Modifier.height(8.dp))
                                 Text("Execution: ${if (mode == StreamExecutionMode.INHERIT) "Inherit · ${defaultExecution.label()}" else mode.label()}",
                                     color = muted, fontSize = 12.sp)
                                 Spacer(Modifier.height(8.dp))
-                                preview!!.forEachIndexed { index, item ->
-                                    Text("${index + 1}. $item", Modifier.fillMaxWidth().padding(vertical = 7.dp),
-                                        color = ink, fontSize = 14.sp)
+                                Column(
+                                    Modifier.fillMaxWidth().heightIn(max = 220.dp)
+                                        .verticalScroll(rememberScrollState())
+                                        .testTag("bulk_preview_list"),
+                                ) {
+                                    previewItems.forEachIndexed { index, item ->
+                                        Text("${index + 1}. $item", Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                                            color = ink, fontSize = 14.sp)
+                                    }
                                 }
                             }
                         }
@@ -238,19 +307,14 @@ internal fun TaskCreationSheet(
                         verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = {
                             when { choosing != null -> choosing = null; preview != null -> preview = null; else -> dismiss() }
-                        }, enabled = !busy, modifier = Modifier.testTag("task_creation_cancel")) {
+                        }, enabled = !busy && !parsing, modifier = Modifier.testTag("task_creation_cancel")) {
                             Text(if (choosing != null || preview != null) "Back" else "Cancel", color = greenInk)
                         }
                         Spacer(Modifier.width(6.dp))
                         if (choosing == null) Button(onClick = {
                             if (!bulk) onSave(name.trim(), after, mode)
                             else if (preview == null) {
-                                try { recognized = BulkHierarchy.recognize(input); preview = recognized!!.nodes.flatMap {
-                                    it.preview(rootType = if (bulkDestination?.parentTaskId == null) "tasks" else "subtasks")
-                                } } catch (exception: Exception) {
-                                    recognized = null
-                                    error = exception.message ?: "Could not read that task outline."
-                                }
+                                runTaskPreview(sourceText.ifBlank { pasteDraft })
                             } else scope.launch {
                                 busy = true; error = null
                                 val destination = bulkDestination!!.copy(executionPreference = when (mode) {
@@ -258,20 +322,25 @@ internal fun TaskCreationSheet(
                                     StreamExecutionMode.HUMAN -> ExecutionPreference.HUMAN
                                     StreamExecutionMode.EXTERNAL -> ExecutionPreference.EXTERNAL
                                 })
-                                when (val result = VirlinGraph.actions.bulkCreateTasks(recognized!!.json, destination)) {
+                                val payload = recognized?.json ?: sourceText
+                                val result = withContext(Dispatchers.IO) {
+                                    VirlinGraph.actions.bulkCreateTasks(payload, destination)
+                                }
+                                when (result) {
                                     is ActionResult.Success -> onDismiss()
                                     is ActionResult.Failure -> error = result.cause.message ?: "Nothing was added."
                                     else -> error = "Import was refused. Nothing was added."
                                 }
                                 busy = false
                             }
-                        }, enabled = canContinue && !busy,
+                        }, enabled = canContinue && !busy && !parsing,
                             modifier = Modifier.heightIn(min = 44.dp).testTag(AddTaskConfirmTag),
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = green,
                                 contentColor = readableOn(green))) {
                             Text(when {
                                 busy -> "Adding…"
+                                parsing -> "Previewing…"
                                 !bulk -> heading
                                 preview == null -> "Preview"
                                 else -> "Add ${preview!!.size} items"

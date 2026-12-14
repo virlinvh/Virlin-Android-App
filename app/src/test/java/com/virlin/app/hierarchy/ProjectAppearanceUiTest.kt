@@ -31,7 +31,7 @@ class ProjectAppearanceUiTest {
         compose.setContent { ProjectColorsEditor("p") {} }
         compose.onNodeWithText("Ocean").performClick()
         assertFalse(prefs.contains("p"))
-        compose.onNodeWithTag("save_project_colors").performClick()
+        compose.onNodeWithTag("save_project_colors").performScrollTo().performClick()
         assertEquals(0xFF2563EB.toInt(),ProjectPalette.decode(prefs.getString("p",null))!!.main)
         assertEquals("unchanged",prefs.getString("other",null))
     }
@@ -59,7 +59,7 @@ class ProjectAppearanceUiTest {
         compose.setContent { ProjectColorsEditor("p") {} }
         compose.onNodeWithText("Reset to original").performScrollTo().performClick()
         assertTrue(prefs.contains("p"))
-        compose.onNodeWithTag("save_project_colors").performClick()
+        compose.onNodeWithTag("save_project_colors").performScrollTo().performClick()
         assertFalse(prefs.contains("p"));assertEquals("keep",prefs.getString("other",null))
     }
     @Test fun customControlsAreAbsentUntilExpandedAndTogglingDoesNotChangePalette() {
@@ -73,7 +73,8 @@ class ProjectAppearanceUiTest {
         compose.onNodeWithText("Brightness").assertExists()
         compose.onNodeWithTag("project_custom_palette_toggle").performScrollTo().performClick()
         compose.onNodeWithText("Brightness").assertDoesNotExist()
-        compose.onNodeWithTag("save_project_colors").performClick()
+        // No draft change → Save stays hidden; prefs must remain the original palette.
+        compose.onNodeWithTag("save_project_colors").assertDoesNotExist()
         assertEquals(original, ProjectPalette.decode(prefs.getString("p", null)))
     }
 }

@@ -29,9 +29,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.border
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -47,6 +49,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.virlin.app.ui.theme.LocalNowAccent
+import com.virlin.app.ui.theme.NowAccentPalette
+import com.virlin.app.ui.theme.accentContrastRatio
 
 /**
  * UI only. The existing repository owns filtering, ordering, status rules,
@@ -88,8 +93,6 @@ private val directoryBackground = Color(0xFFF8F7F5)
 private val directoryInk = Color(0xFF172119)
 private val directoryMuted = Color(0xFF63717B)
 private val directoryActive = Color(0xFF13251A)
-private val directoryMint = Color(0xFFDFF4EB)
-private val directoryMintInk = Color(0xFF007B58)
 private val directoryProgress = Color(0xFF0BBB87)
 private val directoryRingTrack = Color(0xFFE6E9ED)
 
@@ -102,7 +105,9 @@ fun VirlinProjectDirectory(
     viewControls: @Composable () -> Unit = {},
     taskContent: (@Composable () -> Unit)? = null,
     projectIcon: @Composable (ProjectDirectoryItem) -> Unit = { item ->
-        Text(item.title.take(1), fontWeight = FontWeight.Bold, fontSize = 19.sp, color = item.iconTint)
+        val tint = if (NowAccentPalette.isLightSeed(item.iconTint)) NowAccentPalette.deepenForInk(item.iconTint)
+            else item.iconTint
+        Text(item.title.take(1), fontWeight = FontWeight.Bold, fontSize = 19.sp, color = tint)
     }
 ) {
     Column(modifier.fillMaxSize().background(directoryBackground)) {
@@ -137,6 +142,8 @@ fun VirlinProjectDirectory(
 
 @Composable
 private fun ProjectDirectoryHeader(totalCount: Int, onCreate: () -> Unit) {
+    // Same app theme accent as Customization / Now — only the Projects-level + PROJECT control.
+    val theme = LocalNowAccent.current
     Row(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -154,16 +161,24 @@ private fun ProjectDirectoryHeader(totalCount: Int, onCreate: () -> Unit) {
         Spacer(Modifier.width(8.dp))
         Row(
             Modifier.defaultMinSize(minHeight = 44.dp)
-                .clip(CircleShape).background(directoryMint)
+                .shadow(
+                    if (theme.isLight) 8.dp else 2.dp,
+                    CircleShape,
+                    ambientColor = theme.shadowAmbient,
+                    spotColor = theme.shadowSpot,
+                )
+                .clip(CircleShape)
+                .background(if (theme.isLight) Color.White else theme.lightest)
+                .border(1.dp, if (theme.isLight) theme.hairline else theme.mid.copy(alpha = 0.45f), CircleShape)
                 .clickable(role = Role.Button, onClick = onCreate)
                 .testTag(com.virlin.app.ui.hierarchy.AddProjectButtonTag)
                 .padding(horizontal = 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Default.Add, contentDescription = null, tint = directoryMintInk,
+            Icon(Icons.Default.Add, contentDescription = null, tint = theme.ink,
                 modifier = Modifier.size(19.dp))
             Spacer(Modifier.width(3.dp))
-            Text("PROJECT", color = directoryMintInk, fontSize = 13.sp,
+            Text("PROJECT", color = theme.ink, fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
@@ -171,9 +186,18 @@ private fun ProjectDirectoryHeader(totalCount: Int, onCreate: () -> Unit) {
 
 @Composable
 private fun DirectorySearch(query: String, onQuery: (String) -> Unit) {
+    val theme = LocalNowAccent.current
+    val shape = RoundedCornerShape(18.dp)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp)
-            .height(58.dp).clip(RoundedCornerShape(18.dp)).background(Color.White)
+            .shadow(
+                if (theme.isLight) 8.dp else 2.dp,
+                shape,
+                ambientColor = theme.shadowAmbient,
+                spotColor = theme.shadowSpot,
+            )
+            .height(58.dp).clip(shape).background(Color.White)
+            .border(1.dp, if (theme.isLight) theme.hairline else Color(0x14000000), shape)
             .padding(start = 17.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -254,9 +278,39 @@ private fun ProjectDirectoryCard(
 ) {
     val percent = item.progressPercent?.coerceIn(0, 100)
     val palette = com.virlin.app.ui.hierarchy.rememberProjectPalette(item.id)
+    val theme = LocalNowAccent.current
+    val cardShape = RoundedCornerShape(19.dp)
+    val ringAccent = remember(palette, item.iconTint) {
+        palette?.chrome()
+            ?: item.iconTint.takeIf { accentContrastRatio(it, Color.White) >= 3f }
+            ?: NowAccentPalette.deepenForInk(item.iconTint)
+    }
+    val ringTrack = palette?.let { Color(it.tertiary) } ?: directoryRingTrack
+    val iconWash = remember(palette, item.iconBackground) {
+        when {
+            palette != null && palette.isLight -> Color(palette.tertiary)
+            NowAccentPalette.isLightSeed(item.iconBackground) -> Color.White
+            else -> item.iconBackground
+        }
+    }
+    val iconInk = remember(palette, item.iconTint) {
+        when {
+            palette != null -> palette.chrome()
+            NowAccentPalette.isLightSeed(item.iconTint) -> NowAccentPalette.deepenForInk(item.iconTint)
+            else -> item.iconTint
+        }
+    }
     Row(
         Modifier.fillMaxWidth().circularOrbCutout().heightIn(min = 82.dp)
-            .clip(RoundedCornerShape(19.dp)).background(Color.White)
+            .shadow(
+                if (theme.isLight) 10.dp else 4.dp,
+                cardShape,
+                ambientColor = theme.shadowAmbient,
+                spotColor = theme.shadowSpot,
+            )
+            .clip(cardShape)
+            .background(Color.White)
+            .border(1.dp, if (theme.isLight) theme.hairline else Color(0x14000000), cardShape)
             .clickable(role = Role.Button) { onOpen(item.id) }
             .testTag("project_row_" + item.id)
             .semantics {
@@ -266,8 +320,13 @@ private fun ProjectDirectoryCard(
             .avoidOrbCircle().padding(start = 13.dp, end = 10.dp, top = 11.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(45.dp).background(item.iconBackground, CircleShape),
-            contentAlignment = Alignment.Center) { projectIcon(item) }
+        Box(Modifier.size(45.dp).background(iconWash, CircleShape)
+            .then(if (theme.isLight || NowAccentPalette.isLightSeed(item.iconBackground))
+                Modifier.border(1.dp, iconInk.copy(alpha = 0.22f), CircleShape) else Modifier),
+            contentAlignment = Alignment.Center) {
+            // Hand the host contrast-safe tint/wash so light project colours stay readable.
+            projectIcon(item.copy(iconTint = iconInk, iconBackground = iconWash))
+        }
         Spacer(Modifier.width(13.dp))
         Column(Modifier.weight(1f)) {
             Text(item.title, color = directoryInk, fontSize = 16.sp,
@@ -279,7 +338,7 @@ private fun ProjectDirectoryCard(
                 overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(6.dp))
-        ProgressRing(percent, palette?.let { Color(it.main) } ?: directoryProgress, palette?.let { Color(it.tertiary) } ?: directoryRingTrack)
+        ProgressRing(percent, ringAccent, ringTrack)
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
             tint = Color(0xFF596276), modifier = Modifier.size(25.dp))
     }

@@ -140,7 +140,7 @@ object VirlinGraph {
             val seed = DemoSeed.build(clock.now())
             InMemoryWorkStreamRepository(seed.streams, seed.projects, seed.tasks)
         } else {
-            // Sample fixtures belong to development builds only. Existing data is never removed.
+            // Sample fixtures belong to development builds only.
             if (com.virlin.app.BuildConfig.DEBUG) DemoSeed.applyIfEmpty(db, clock.now())
             VirlinStartup.mark("prepareRepository_DemoSeed_DONE")
             SchedulingWorkStreamRepository(
@@ -164,7 +164,18 @@ object VirlinGraph {
         startBridgeOnce()
         _readiness.value = StartupReadiness.Ready
         VirlinStartup.mark("startup_READY")
-        scope.launch { reconcileDue(); rescheduleAll() }
+        // Keep first-frame ready: trim DEBUG demo leftovers and reconcile alarms after Ready.
+        scope.launch {
+            if (com.virlin.app.BuildConfig.DEBUG) {
+                val trimDb = database
+                if (trimDb != null) {
+                    runCatching { DemoSeed.pruneRetiredDemoProjects(trimDb, ready) }
+                        .onFailure { Log.w(TAG, "demo fixture prune skipped", it) }
+                }
+            }
+            reconcileDue()
+            rescheduleAll()
+        }
     }
 
     /** Retry after [StartupReadiness.Error]. */
