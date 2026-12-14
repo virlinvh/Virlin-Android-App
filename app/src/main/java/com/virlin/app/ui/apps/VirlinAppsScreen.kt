@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -74,6 +75,7 @@ fun VirlinAppsScreen(
     onOpenMindMaps: () -> Unit,
     onOpenPages: () -> Unit,
     onOpenDesktopConnect: () -> Unit = {},
+    onOpenSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     flashcardsAvailable: Boolean = false,
     onOpenFlashcards: () -> Unit = {},
@@ -99,6 +101,7 @@ fun VirlinAppsScreen(
                 searching = !searching
                 if (!searching) query = ""
             },
+            onOpenSettings = onOpenSettings,
         )
         Text(
             text = "Your apps",
@@ -144,12 +147,15 @@ private val VirlinCream = Color(0xFFF9F8F5)
 private val VirlinInk = Color(0xFF192019)
 private val MutedInk = Color(0xFF565D59)
 
+const val AppsSettingsButtonTag = "apps_settings_button"
+
 @Composable
 private fun AppsHeader(
     searching: Boolean,
     query: String,
     onQueryChange: (String) -> Unit,
     onToggleSearch: () -> Unit,
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     androidx.compose.foundation.layout.Row(
         modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 18.dp, top = 28.dp),
@@ -159,6 +165,19 @@ private fun AppsHeader(
             "Apps", color = VirlinInk, fontWeight = FontWeight.Bold, fontSize = 36.sp,
             modifier = Modifier.weight(1f),
         )
+        if (onOpenSettings != null) {
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag(AppsSettingsButtonTag),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Settings,
+                    contentDescription = "Settings",
+                    tint = VirlinInk,
+                    modifier = Modifier.size(27.dp),
+                )
+            }
+        }
         IconButton(onClick = onToggleSearch) {
             Icon(
                 imageVector = if (searching) Icons.Default.Close else Icons.Default.Search,

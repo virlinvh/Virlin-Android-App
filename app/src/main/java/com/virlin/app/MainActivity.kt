@@ -26,6 +26,7 @@ class MainActivity : ComponentActivity() {
 
         VirlinGraph.init(applicationContext)
         VirlinStartup.mark("VirlinGraph.init_DONE")
+        com.virlin.app.platform.FocusAutoPause.install(applicationContext)
         NotificationNavigation.offer(intent)
         NoteDeepLinkNavigation.offer(intent)
 

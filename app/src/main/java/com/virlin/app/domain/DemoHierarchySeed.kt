@@ -7,10 +7,8 @@ import java.time.Duration
 import java.time.Instant
 
 /**
- * Deterministic in-memory demo hierarchy for visual validation of Pass 2 — just enough to
- * prove the UI. Attaches to existing seeded streams: "s4" (Claude · Virlin, project p1) becomes
- * the Agent Development tree; "s1" (Psychology, projectless) gets the Unit 23 tree.
- * Replaced by real persistence later.
+ * Deterministic demo hierarchy under Virlin Development only (stream "s4" · project p1).
+ * Other demo trees (Psychology, etc.) were retired so a first install stays lean.
  */
 object DemoHierarchySeed {
 
@@ -43,28 +41,12 @@ object DemoHierarchySeed {
                 t("t_notes", "Prepare release notes", null, pr, null, TaskStatus.TODO, 1)
             }
         }
-        if (streams.any { it.id == "s8" }) {
-            // Projectless demo stream (see [projectless]) with a short flat list.
-            t("n_skim", "Skim Unit 22 summary", "s8", null, null, TaskStatus.DONE, 0, 10)
-            t("n_gaps", "List knowledge gaps", "s8", null, null, TaskStatus.TODO, 1, 15)
-            t("n_cards", "Write revision cards", "s8", null, null, TaskStatus.TODO, 2)
-        }
-        if (streams.any { it.id == "s1" }) {
-            t("p_read", "Read Chapter", "s1", null, null, TaskStatus.DONE, 0)
-            t("p_notes", "Make Notes", "s1", null, null, TaskStatus.DONE, 1)
-            t("p_answer", "Answer Questions", "s1", null, null, TaskStatus.TODO, 2)
-            t("p_q1", "Questions 1–10", "s1", null, "p_answer", TaskStatus.DONE, 0)
-            t("p_q2", "Questions 11–20", "s1", null, "p_answer", TaskStatus.TODO, 1)
-            t("p_q11", "Question 11", "s1", null, "p_q2", TaskStatus.DONE, 0)
-            t("p_q12", "Question 12", "s1", null, "p_q2", TaskStatus.DONE, 1)
-            t("p_q17", "Question 17", "s1", null, "p_q2", TaskStatus.IN_PROGRESS, 2)
-        }
         return out
     }
 
-    /** Streams seeded WITHOUT a project, to prove the projectless path on device. */
-    val projectless = setOf("s8")
+    /** No projectless demo streams — first install shows only Virlin Development. */
+    val projectless = emptySet<String>()
 
-    /** Active tasks for the demo streams, applied at seed time. */
-    val activeTasks = mapOf("s4" to "t_nl", "s1" to "p_q17")
+    /** Active tasks for the remaining demo stream. */
+    val activeTasks = mapOf("s4" to "t_nl")
 }

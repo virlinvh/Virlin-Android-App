@@ -25,21 +25,38 @@ object DirectoryWorkProjection {
 
     fun items(projects: List<Project>, streams: List<WorkStream>, tasks: List<Task>,
               sessions: List<FocusSession>, filter: ProjectDirectoryFilter, query: String, now: Instant): List<DirectoryWorkItem> {
-        val parents = tasks.mapNotNull { it.parentTaskId }.toSet()
-        val ownerIds = tasks.mapNotNull { it.workStreamId }.toSet()
-        val candidates = tasks.filter { !it.status.isTerminal && it.id !in parents }.map { it.executionStream() to it } +
-            streams.filter { !it.state.isTerminal && it.id !in ownerIds }.map { it to null }
+        val parents = HashSet<String>(tasks.size)
+        val ownerIds = HashSet<String>(streams.size)
+        for (task in tasks) {
+            task.parentTaskId?.let(parents::add)
+            task.workStreamId?.let(ownerIds::add)
+        }
+        val candidates = ArrayList<Pair<WorkStream, Task?>>(tasks.size + streams.size)
+        for (task in tasks) {
+            if (task.status.isTerminal || task.id in parents) continue
+            candidates += task.executionStream() to task
+        }
+        for (stream in streams) {
+            if (stream.state.isTerminal || stream.id in ownerIds) continue
+            candidates += stream to null
+        }
+        val q = query.trim()
         return candidates.mapNotNull { (work, task) ->
             if (!matches(work, filter, now)) return@mapNotNull null
             val project = ProjectIdentity.resolveWorkItem(work.id, work.projectId, projects, tasks, streams)
             val hierarchy = WhenFreePresentation.hierarchy(work.id, projects, tasks, streams)
-            if (query.isNotBlank() && listOf(work.title, hierarchy, project?.title.orEmpty()).none { it.contains(query, true) }) return@mapNotNull null
-            val seconds = com.virlin.app.domain.model.ExternalTiming.seconds(work, now)
+            if (q.isNotEmpty() && listOf(work.title, hierarchy, project?.title.orEmpty()).none { it.contains(q, true) }) {
+                return@mapNotNull null
+            }
+            val seconds = ExternalTiming.seconds(work, now)
             val timing = if (work.processingStartedAt != null || work.externalTrackingPaused || seconds > 0)
                 "External ${if (seconds == 0L) "0m" else FocusInvestment.formatCompact(seconds)}"
-                else WhenFreePresentation.focusedLabel(work.id, tasks, sessions, now)
-            DirectoryWorkItem(work, task, project, hierarchy,
-                task?.let { TaskHierarchy.ancestry(tasks, it.id)?.reversed()?.map { node -> node.id } }.orEmpty(), timing)
+            else WhenFreePresentation.focusedLabel(work.id, tasks, sessions, now)
+            DirectoryWorkItem(
+                work, task, project, hierarchy,
+                task?.let { TaskHierarchy.ancestry(tasks, it.id)?.reversed()?.map { node -> node.id } }.orEmpty(),
+                timing
+            )
         }.sortedWith(compareBy({ it.project?.title.orEmpty() }, { it.task?.workStreamId ?: it.work.id }, { it.task?.order ?: 0 }, { it.work.id }))
     }
 }

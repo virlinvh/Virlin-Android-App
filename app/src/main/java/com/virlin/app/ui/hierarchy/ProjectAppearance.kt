@@ -39,15 +39,55 @@ data class ProjectPalette(val main: Int, val primary: Int, val secondary: Int, v
         put("main", main); put("primary", primary); put("secondary", secondary); put("tertiary", tertiary)
         put("surface", surface); put("text", text); put("muted", muted)
     }.toString()
+
+    /** Pastel / gold / cream mains need deepened chrome — same category as Now light accents. */
+    val isLight: Boolean get() = isLightProjectSeed(Color(main))
+
+    /** Progress rings / chips: never use a washed main as the stroke on white. */
+    fun chrome(): Color {
+        val mainColor = Color(main)
+        val secondaryColor = Color(secondary)
+        return if (isLight || com.virlin.app.ui.theme.accentContrastRatio(mainColor, Color.White) < 3f) {
+            if (com.virlin.app.ui.theme.accentContrastRatio(secondaryColor, Color.White) >= 4.5f) secondaryColor
+            else com.virlin.app.ui.theme.NowAccentPalette.deepenForInk(mainColor)
+        } else mainColor
+    }
+
     companion object {
+        /**
+         * Project presets include Gold/Sand that sit near the Now luminance cut-off; also treat
+         * any main that fails ~3:1 on white as light so chrome stays readable.
+         */
+        fun isLightProjectSeed(color: Color): Boolean =
+            com.virlin.app.ui.theme.NowAccentPalette.isLightSeed(color) ||
+                com.virlin.app.ui.theme.accentContrastRatio(color, Color.White) < 3f
+
         fun decode(raw: String?): ProjectPalette? = runCatching {
             val j = JSONObject(raw ?: return null)
             ProjectPalette(j.getInt("main"), j.getInt("primary"), j.getInt("secondary"), j.getInt("tertiary"),
                 j.getInt("surface"), j.getInt("text"), j.getInt("muted"))
         }.getOrNull()
+
+        /**
+         * Light seeds deepen [secondary] to an ink tone (≥ ~4.5:1 on white) and keep a pale
+         * tertiary wash. Mid/deep seeds keep the previous black/white blend.
+         */
         fun from(color: Color): ProjectPalette {
             fun blend(other: Color, amount: Float) = lerp(color, other, amount).toArgb()
-            return ProjectPalette(color.toArgb(), color.toArgb(), blend(Color.Black, .40f), blend(Color.White, .88f))
+            return if (isLightProjectSeed(color)) {
+                val ink = com.virlin.app.ui.theme.NowAccentPalette.deepenForInk(color)
+                ProjectPalette(
+                    main = color.toArgb(),
+                    primary = color.toArgb(),
+                    secondary = ink.toArgb(),
+                    tertiary = lerp(color, Color.White, 0.72f).toArgb(),
+                    surface = lerp(color, Color.White, 0.90f).toArgb(),
+                    text = 0xFF17202C.toInt(),
+                    muted = 0xFF526171.toInt(),
+                )
+            } else {
+                ProjectPalette(color.toArgb(), color.toArgb(), blend(Color.Black, .40f), blend(Color.White, .88f))
+            }
         }
     }
 }
@@ -116,13 +156,13 @@ internal fun readablePalette(p: ProjectPalette): Boolean {
                     }
                 }
             } }
-            Surface(color=Color(p.surface), tonalElevation=0.dp, shape = RoundedCornerShape(18.dp),
+            Surface(color=if (p.surface == -1) Color.White else Color(p.surface), tonalElevation=0.dp, shape = RoundedCornerShape(18.dp),
                 border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8E5)), modifier = Modifier.padding(vertical = 8.dp)) {
                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
                     Text("Project preview", color=Color(p.text))
                     Text("Progress · selected tab · Add task", color=Color(p.muted))
-                    LinearProgressIndicator(progress={.5f}, color=Color(p.main), trackColor=Color(p.tertiary), modifier=Modifier.fillMaxWidth())
-                    Button(onClick={}, colors=ButtonDefaults.buttonColors(containerColor=Color(p.primary), contentColor=readableOn(Color(p.primary)))) { Text("Add task") }
+                    LinearProgressIndicator(progress={.5f}, color=p.chrome(), trackColor=Color(p.tertiary), modifier=Modifier.fillMaxWidth())
+                    Button(onClick={}, colors=ButtonDefaults.buttonColors(containerColor=p.chrome(), contentColor=readableOn(p.chrome()))) { Text("Add task") }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 12.dp)
@@ -177,13 +217,25 @@ internal fun readablePalette(p: ProjectPalette): Boolean {
                 }
             }
             TextButton(onClick={draft=null}) { Text("Reset to original") }
-        if (draft != original) {
-        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            val accent = LocalProjectPalette.current?.let { Color(it.secondary) } ?: Color(0xFF087848)
-            OutlinedButton(onClick=onDone,modifier=Modifier.weight(1f).heightIn(min = 48.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = accent), contentPadding = PaddingValues(8.dp)) { Text("Discard preview") }
-            Button(onClick={ val edit=prefs.edit(); if(draft==null) edit.remove(projectId) else edit.putString(projectId,draft!!.encode()); edit.apply(); onDone() }, enabled=draft==null || readablePalette(p), modifier=Modifier.weight(1f).heightIn(min = 48.dp).testTag("save_project_colors"), colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = readableOn(accent)), contentPadding = PaddingValues(8.dp)) { Text("Save palette") }
-        }
-        }
+            if (draft != original) {
+                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    val accent = LocalProjectPalette.current?.let { Color(it.secondary) } ?: Color(0xFF087848)
+                    OutlinedButton(onClick=onDone,modifier=Modifier.weight(1f).heightIn(min = 48.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = accent), contentPadding = PaddingValues(8.dp)) { Text("Discard preview") }
+                    Button(
+                        onClick = {
+                            val edit = prefs.edit()
+                            if (draft == null) edit.remove(projectId) else edit.putString(projectId, draft!!.encode())
+                            // commit(): Save must be durable before onDone/navigation; apply() can race tests & fast dismiss.
+                            edit.commit()
+                            onDone()
+                        },
+                        enabled = draft == null || readablePalette(p),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("save_project_colors"),
+                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = readableOn(accent)),
+                        contentPadding = PaddingValues(8.dp),
+                    ) { Text("Save palette") }
+                }
+            }
         }
     }
 }
