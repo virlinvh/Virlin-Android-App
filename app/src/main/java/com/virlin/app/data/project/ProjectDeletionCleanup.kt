@@ -6,6 +6,7 @@ import com.virlin.app.domain.repository.WorkStreamRepository
 import com.virlin.app.domain.schedule.AttentionScheduler
 import com.virlin.app.platform.AttentionNotifications
 import com.virlin.app.ui.map.MapAppearanceStore
+import com.virlin.app.ui.map.MapFoldStore
 import java.io.File
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -37,8 +38,13 @@ object ProjectDeletionCleanup {
                 if (name == "hierarchy_timer_display" && report.kind == "project") edit.remove("project:${report.projectId}")
                 check(edit.commit()) { "Could not remove project settings." }
             }
-            if (report.kind == "project") MapAppearanceStore.get(context).remove(report.projectId)
-            else MapAppearanceStore.get(context).removeOwners(report.ownerIds)
+            if (report.kind == "project") {
+                MapAppearanceStore.get(context).remove(report.projectId)
+                MapFoldStore.get(context).remove(report.projectId)
+            } else {
+                MapAppearanceStore.get(context).removeOwners(report.ownerIds)
+                MapFoldStore.get(context).removeOwners(report.ownerIds)
+            }
             repository.transaction { acknowledgeProjectDeletion(report.projectId) }
         }
     }

@@ -117,7 +117,15 @@ private fun ProjectMapContent(projectId: String?, navController: NavController,
         return
     }
 
-    val topics = remember(project, streams, tasks) { projectMapTopics(project, streams, tasks) }
+    // Narrow to this project before building topics so unrelated Room emits stay cheap.
+    val projectStreams = remember(project.id, streams) { streams.filter { it.projectId == project.id } }
+    val projectTasks = remember(project.id, projectStreams, tasks) {
+        val streamIds = projectStreams.mapTo(HashSet()) { it.id }
+        tasks.filter { task -> task.workStreamId?.let { it in streamIds } ?: (task.projectId == project.id) }
+    }
+    val topics = remember(project, projectStreams, projectTasks) {
+        projectMapTopics(project, projectStreams, projectTasks)
+    }
     val appearance = saved[project.id] ?: MapAppearance()
     var latestHistoryAppearance by remember(project.id) { mutableStateOf<MapAppearance?>(null) }
     var showHidden by androidx.compose.runtime.saveable.rememberSaveable(project.id) {

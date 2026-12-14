@@ -188,9 +188,11 @@ fun projectMapTopics(
         task.workStreamId?.let { it in streamIds } ?: (task.projectId == project.id)
     }
     val childrenOf = own.groupBy { it.parentTaskId }
+    val tasksByStream = own.groupBy { it.workStreamId }
 
     val topics = ArrayList<MapTopic>(own.size + projectStreams.size + 1)
-    val projectProgress = ProgressCalculator.ofProject(tasks, streams, project.id)
+    // Scoped inputs only — ofProject/ofWorkStream over the whole app froze map open after bulk import.
+    val projectProgress = ProgressCalculator.ofProject(own, projectStreams, project.id)
     topics += MapTopic(
         id = project.id, parentId = null, title = project.title,
         detail = progressDetail(projectProgress), kind = MapKind.PROJECT,
@@ -199,7 +201,7 @@ fun projectMapTopics(
     projectStreams.forEachIndexed { index, stream ->
         topics += MapTopic(
             id = stream.id, parentId = project.id, title = stream.title,
-            detail = progressDetail(ProgressCalculator.ofWorkStream(tasks, stream.id)),
+            detail = progressDetail(ProgressCalculator.ofWorkStream(tasksByStream[stream.id].orEmpty(), stream.id)),
             kind = MapKind.WORKSTREAM, status = stream.mapStatus(), order = index,
         )
     }

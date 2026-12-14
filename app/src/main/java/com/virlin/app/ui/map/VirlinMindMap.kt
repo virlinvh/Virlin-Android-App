@@ -526,21 +526,43 @@ fun VirlinProjectMindMap(
             }
         }
     }
-    var collapsedIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    // Fold memory is durable per project (MapFoldStore). rememberSaveable alone is wiped when
+    // the map route leaves the back stack or the process dies without a restored entry.
+    val foldStore = remember { MapFoldStore.get(focusContext) }
+    val foldProjectId = remember(topics) { topics.firstOrNull { it.parentId == null }?.id }
+    var collapsedIds by remember(foldProjectId) {
+        mutableStateOf(ArrayList(foldProjectId?.let(foldStore::collapsedOf).orEmpty()))
+    }
+    var foldHydrated by remember(foldProjectId) { mutableStateOf(false) }
     var lockedBranchId by rememberSaveable { mutableStateOf<String?>(null) }
     var collapsedBeforeFocus by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
     var tasksOnlyBeforeFocus by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var zoomBeforeFocus by rememberSaveable { mutableFloatStateOf(Float.NaN) }
     var offsetXBeforeFocus by rememberSaveable { mutableFloatStateOf(Float.NaN) }
     var offsetYBeforeFocus by rememberSaveable { mutableFloatStateOf(Float.NaN) }
+    LaunchedEffect(foldProjectId, topics) {
+        val id = foldProjectId ?: run { foldHydrated = true; return@LaunchedEffect }
+        val valid = topics.mapTo(HashSet()) { it.id }
+        val saved = foldStore.snapshot(id).filter { it in valid }
+        collapsedIds = ArrayList(saved)
+        foldHydrated = true
+    }
+    fun commitCollapsed(next: Collection<String>, persist: Boolean = true) {
+        val valid = topics.mapTo(HashSet()) { it.id }
+        val pruned = next.filterTo(LinkedHashSet()) { it in valid }
+        collapsedIds = ArrayList(pruned)
+        val id = foldProjectId
+        if (persist && foldHydrated && id != null) foldStore.save(id, pruned)
+    }
     val focusedRootId = lockedBranchId?.takeIf { id -> topics.any { it.id == id } }
     androidx.compose.runtime.LaunchedEffect(lockedBranchId, focusedRootId) {
         if (lockedBranchId != null && focusedRootId == null) {
-            collapsedIds = ArrayList(collapsedBeforeFocus.orEmpty())
+            val restored = collapsedBeforeFocus.orEmpty()
             collapsedBeforeFocus = null
             tasksOnlyBeforeFocus?.let { tasksOnly = it }
             tasksOnlyBeforeFocus = null
             lockedBranchId = null
+            commitCollapsed(restored)
         }
     }
     val baseTopics = remember(topics, tasksOnly, focusedRootId) {
@@ -695,7 +717,8 @@ fun VirlinProjectMindMap(
             val targetY = if (fitAfter && viewport != IntSize.Zero)
                 viewport.height / 2f - (nextGeometry.top + nextGeometry.bottom) / 2f * density * targetZoom
             else startY
-            collapsedIds = ArrayList(next)
+            // Focus view folds are temporary; durable memory stays at collapsedBeforeFocus.
+            commitCollapsed(next, persist = lockedBranchId == null)
             try {
                 kotlinx.coroutines.coroutineScope {
                     launch { geometryFade.animateTo(1f, androidx.compose.animation.core.tween(260)) }
@@ -723,17 +746,19 @@ fun VirlinProjectMindMap(
             zoomBeforeFocus = zoom
             offsetXBeforeFocus = offsetX
             offsetYBeforeFocus = offsetY
-            collapsedIds = ArrayList(collapsedIds - (mapDescendants(topics, target) + target))
+            // Temporary expand for focus — do not overwrite durable fold memory.
+            commitCollapsed(collapsedIds - (mapDescendants(topics, target) + target), persist = false)
             outgoingGeometry = geometry
             lockedBranchId = target
             fitAfterViewChange = true
         } else {
             outgoingGeometry = geometry
-            collapsedIds = ArrayList(collapsedBeforeFocus.orEmpty())
+            val restored = collapsedBeforeFocus.orEmpty()
             collapsedBeforeFocus = null
             tasksOnlyBeforeFocus?.let { tasksOnly = it }
             tasksOnlyBeforeFocus = null
             lockedBranchId = null
+            commitCollapsed(restored)
             fitAfterViewChange = false
             if (zoomBeforeFocus.isFinite()) zoom = zoomBeforeFocus
             if (offsetXBeforeFocus.isFinite()) offsetX = offsetXBeforeFocus
@@ -1376,7 +1401,11 @@ fun VirlinProjectMindMap(
                     onFit = { fit() },
                     onZoomOut = { zoomBy(1f / 1.25f) },
                     onZoomIn = { zoomBy(1.25f) },
-                    onTasksOnly = { tasksOnly = !tasksOnly; collapsedIds = arrayListOf(); fitAfterViewChange = true },
+                    onTasksOnly = {
+                        tasksOnly = !tasksOnly
+                        commitCollapsed(emptyList())
+                        fitAfterViewChange = true
+                    },
                     onExpandAll = {
                         animateFoldTo(if (controlSelection == null)
                             expandMapLevel(baseTopics, collapsedIds.toSet())
