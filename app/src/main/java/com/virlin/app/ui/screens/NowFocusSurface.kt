@@ -234,16 +234,28 @@ internal val NowCompleteButtonShape = nowButtonShape(.45f, mirror = true)
 
 @Composable
 internal fun NowFocusSurface(modifier: Modifier = Modifier) {
+    val accent = com.virlin.app.ui.theme.LocalNowAccent.current
+    // Light seeds deepen the outer rim so the card edge stays visible on a pale page.
+    val outerA = if (accent.isLight) accent.strong else accent.mid
+    val outerB = if (accent.isLight) accent.mid else accent.light
+    val outerC = accent.strong
+    val fillA = Color.White
+    val fillB = accent.lightest
+    val fillC = accent.light
+    val waveA = if (accent.isLight) accent.mid else accent.light
+    val waveB = if (accent.isLight) accent.strong else accent.mid
+    val bottomA = accent.strong
+    val bottomB = accent.deepest
     Canvas(modifier) {
         val outer = nowFocusPath(size.width, size.height)
-        drawPath(outer, Brush.linearGradient(listOf(Color(0xFF30EBDD), Color(0xFFB0FFF2), Color(0xFF00D9CE))))
+        drawPath(outer, Brush.linearGradient(listOf(outerA, outerB, outerC)))
         inset(3.dp.toPx(), 5.dp.toPx()) {
             val w = size.width
             val h = size.height
             val inner = nowFocusPath(w, h)
             clipPath(inner) {
                 drawRect(Brush.linearGradient(
-                    listOf(Color(0xFFFAFFFF), Color(0xFFDFFFF7), Color(0xFF94F8E8)),
+                    listOf(fillA, fillB, fillC),
                     Offset.Zero, Offset(w, h)))
                 drawRect(Brush.radialGradient(listOf(Color(0xCCFFFFFF), Color.Transparent),
                     Offset(w * .12f, h * .38f), w * .9f))
@@ -255,13 +267,13 @@ internal fun NowFocusSurface(modifier: Modifier = Modifier) {
                     cubicTo(w * 1.02f, h * .62f, w * 1.09f, h * .7f, w * 1.1f, h * .75f)
                     lineTo(w * 1.1f, h * 1.1f); lineTo(-w * .1f, h * 1.1f); close()
                 }
-                drawPath(wave, Brush.linearGradient(listOf(Color(0xFFB1FFF0), Color(0xFF63F3DE)), Offset.Zero, Offset(w, h)))
+                drawPath(wave, Brush.linearGradient(listOf(waveA, waveB), Offset.Zero, Offset(w, h)))
                 val bottom = Path().apply {
                     moveTo(w * .47f, h * 1.08f)
                     cubicTo(w * .76f, h * .89f, w * .73f, h * .96f, w * 1.1f, h * 1.02f)
                     lineTo(w * 1.1f, h * 1.1f); close()
                 }
-                drawPath(bottom, Brush.horizontalGradient(listOf(Color(0xFF00E6D4), Color(0xFF00CBD2))))
+                drawPath(bottom, Brush.horizontalGradient(listOf(bottomA, bottomB)))
             }
             drawPath(inner, Color.White.copy(alpha = .85f), style = Stroke(1.dp.toPx()))
         }

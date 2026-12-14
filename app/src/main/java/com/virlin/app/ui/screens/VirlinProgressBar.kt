@@ -26,18 +26,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Compact white card and honey/apricot inset from the finalized mockup. */
+/** Compact white card; inset / leaf / sparkles follow the Now accent ramp. */
 @Composable
 fun VirlinProgressBar(timeSaved: String, tasksAdvanced: String, projectsMoved: String, timeFocused: String,
     modifier: Modifier = Modifier, animateSparkles: Boolean = true, savedUnit: String = "saved", timeExternal: String = "—") {
     val shape = RoundedCornerShape(24.dp)
-    BoxWithConstraints(modifier.fillMaxWidth().shadow(9.dp, shape, ambientColor = Color(0xFF68477B), spotColor = Color(0xFF68477B))
-        .background(Brush.horizontalGradient(listOf(Color.White, Color(0xFFFFFCF7))), shape).border(1.dp, Color.White, shape)) {
+    val accent = com.virlin.app.ui.theme.LocalNowAccent.current
+    BoxWithConstraints(modifier.fillMaxWidth()
+        .shadow(if (accent.isLight) 12.dp else 9.dp, shape, ambientColor = accent.shadowAmbient, spotColor = accent.shadowSpot)
+        .background(Brush.horizontalGradient(listOf(Color.White, accent.lightest)), shape)
+        .border(1.dp, if (accent.isLight) accent.hairline else Color.White, shape)) {
         val narrow = maxWidth < 340.dp
         Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
             BoxWithConstraints(Modifier.weight(.33f).heightIn(min = if (narrow) 52.dp else 56.dp)
-                .shadow(2.dp, RoundedCornerShape(18.dp), ambientColor = Color(0xFFE59A72), spotColor = Color(0xFFE59A72))
-                .background(Brush.linearGradient(listOf(Color(0xFFFFF5D0), Color(0xFFFFE5B9), Color(0xFFF4C2AB))), RoundedCornerShape(18.dp))
+                .shadow(if (accent.isLight) 6.dp else 2.dp, RoundedCornerShape(18.dp),
+                    ambientColor = accent.shadowAmbient, spotColor = accent.shadowSpot)
+                .background(Brush.linearGradient(listOf(accent.lightest, accent.light, accent.mid)), RoundedCornerShape(18.dp))
                 .border(1.dp, Color.White.copy(alpha = .6f), RoundedCornerShape(18.dp))
                 .padding(horizontal = 6.dp, vertical = 5.dp), contentAlignment = Alignment.Center) {
                 // Shrinks long totals (e.g. "14h 05m") to fit the tile instead of truncating them.
@@ -46,13 +50,13 @@ fun VirlinProgressBar(timeSaved: String, tasksAdvanced: String, projectsMoved: S
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(timeSaved, fontFamily = NowApprovedFont, fontWeight = FontWeight.Black,
                         fontSize = fitSp.sp, lineHeight = (fitSp * 1.15f).sp,
-                        color = Color(0xFF49204E), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        color = NowApprovedInk, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     Text(savedUnit, Modifier.padding(start = if (narrow) 3.dp else 8.dp), fontFamily = NowApprovedFont,
                         fontSize = if (narrow) 11.sp else 13.sp, fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF64415B), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        color = accent.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Canvas(Modifier.align(Alignment.BottomStart).size(if (narrow) 10.dp else 13.dp)) {
-                    val ink = Color(0xFF28756A)
+                    val ink = accent.ink
                     drawLine(ink, Offset(size.width*.45f, size.height), Offset(size.width*.45f, size.height*.38f), 1.2.dp.toPx(), StrokeCap.Round)
                     val leaf = Path().apply {
                         moveTo(size.width*.45f, size.height*.6f)
@@ -63,14 +67,14 @@ fun VirlinProgressBar(timeSaved: String, tasksAdvanced: String, projectsMoved: S
                 }
             }
             Spacer(Modifier.width(10.dp))
-            Box(Modifier.width(1.dp).height(38.dp).background(Color(0xFFE9DFEE)))
+            Box(Modifier.width(1.dp).height(38.dp).background(accent.light))
             Column(Modifier.weight(.58f).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                SummaryTimeRow(Icons.Outlined.Schedule, "Focus", timeFocused, narrow)
-                SummaryTimeRow(Icons.Outlined.Layers, "External", timeExternal, narrow)
+                SummaryTimeRow(Icons.Outlined.Schedule, "Focus", timeFocused, narrow, accent.ink)
+                SummaryTimeRow(Icons.Outlined.Layers, "External", timeExternal, narrow, accent.ink)
             }
             Canvas(Modifier.weight(.1f).height(34.dp)) {
-                val gold = Brush.linearGradient(listOf(Color(0xFFFFE783), Color(0xFFFFAF39)))
-                val coral = Brush.linearGradient(listOf(Color(0xFFFFC27A), Color(0xFFFF7A59)))
+                val gold = Brush.linearGradient(listOf(accent.light, accent.mid))
+                val coral = Brush.linearGradient(listOf(accent.mid, accent.deepest))
                 sparkleStar(Offset(size.width*.48f, size.height*.58f), 10.dp.toPx(), gold)
                 sparkleStar(Offset(size.width*.86f, size.height*.18f), 4.dp.toPx(), coral)
                 sparkleStar(Offset(size.width*.16f, size.height*.2f), 2.5.dp.toPx(), gold)
@@ -80,12 +84,12 @@ fun VirlinProgressBar(timeSaved: String, tasksAdvanced: String, projectsMoved: S
 }
 
 @Composable
-private fun SummaryTimeRow(icon: ImageVector, label: String, value: String, narrow: Boolean) {
+private fun SummaryTimeRow(icon: ImageVector, label: String, value: String, narrow: Boolean, tint: Color) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = Color(0xFF71458D), modifier = Modifier.size(if (narrow) 14.dp else 17.dp))
+        Icon(icon, null, tint = tint, modifier = Modifier.size(if (narrow) 14.dp else 17.dp))
         Spacer(Modifier.width(if (narrow) 5.dp else 7.dp))
         Text(label, Modifier.widthIn(min = if (narrow) 46.dp else 64.dp).padding(end = 4.dp), fontFamily = NowApprovedFont,
-            fontSize = if (narrow) 11.sp else 14.sp, color = Color(0xFF71458D), maxLines = 1, softWrap = false)
+            fontSize = if (narrow) 11.sp else 14.sp, color = tint, maxLines = 1, softWrap = false)
         Text(value, Modifier.weight(1f, fill = false), fontFamily = NowApprovedFont, fontWeight = FontWeight.ExtraBold,
             fontSize = if (narrow) 12.sp else 16.sp, color = NowApprovedInk, maxLines = 1,
             overflow = TextOverflow.Ellipsis, style = TextStyle(fontFeatureSettings = "tnum"))

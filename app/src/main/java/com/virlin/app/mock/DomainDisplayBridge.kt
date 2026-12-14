@@ -3,6 +3,7 @@ package com.virlin.app.mock
 import com.virlin.app.debug.VirlinStartup
 import com.virlin.app.domain.model.FocusInvestment
 import com.virlin.app.domain.model.FocusSession
+import com.virlin.app.domain.model.TaskHierarchy
 import com.virlin.app.domain.model.WorkStreamState
 import com.virlin.app.domain.repository.WorkStreamRepository
 import com.virlin.app.domain.time.VirlinClock
@@ -11,89 +12,166 @@ import com.virlin.app.model.WorkStream as DisplayStream
 import com.virlin.app.domain.model.WorkStream as DomainStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * ONE-WAY projection: domain repository → MockData display list.
  *
- * Source of truth for a stream's STATE and context is the domain repository. `MockData`
- * keeps only DEMO DISPLAY DATA — titles, subtitles and the per-second display counters the
- * frozen Now UI animates (`focusInvestedSec`, `processingElapsedSec`, `checkInRemainingSec`).
- * The bridge never reads state back from MockData, so there is a single mutable owner.
- *
- * [DisplayStream.focusInvestedSec] = the current Focus period's [FocusSession]s (split-flap),
- * which continues across app pauses ([FocusInvestment.split]).
- * [DisplayStream.priorFocusInvestedSec] = earlier closed sessions for the same task (cumulative base).
- * Live total invested = prior + current session; never pass the total into SplitFlapTimer.
+ * Structural changes rebuild rows once. The 1 Hz clock only patches timer fields on timed
+ * rows and never re-queries Room or walks task ancestry — large bulk imports stay scrollable.
  */
 object DomainDisplayBridge {
 
     private var job: Job? = null
+    private val focusSessionCache = AtomicReference<Map<String, List<FocusSession>>>(emptyMap())
 
     fun start(scope: CoroutineScope, repository: WorkStreamRepository, clock: VirlinClock) {
         if (job?.isActive == true) return
         val executionRepository = com.virlin.app.domain.repository.ExecutionViewRepository(repository, scope)
         job = scope.launch {
-            val ticks = flow { while (true) { emit(clock.now()); delay(1000) } }
-            combine(executionRepository.streams, ticks) { streams, _ -> streams }.collect { domainStreams ->
-                val tasksById = repository.tasks.value.associateBy { it.id }
-                val byId = domainStreams.associateBy { it.id }
-                // Focus time is derived from the persisted open FocusSession, never from a
-                // stored counter — so it is right again after a process restart.
-                val focusStreams = domainStreams.filter { it.state == WorkStreamState.FOCUS }
-                // Fail soft: a bad FocusSession row must never kill display projection.
-                // The split-flap shows the running Focus period (all its pieces across app
-                // pauses); the earlier total for the same task is kept separately.
-                val now = clock.now()
-                val splitByStream = focusStreams.associate { s ->
-                    s.id to runCatching {
-                        val tAgg = android.os.SystemClock.elapsedRealtime()
-                        val sessions = executionRepository.getFocusSessions(s.id)
-                        // In Focus with nothing running = paused (PAUSE, or the app away): the
-                        // latest session's period is held, not reset.
-                        val paused = sessions.none { it.isOpen }
-                        val held = if (paused) sessions.maxByOrNull { it.startedAt }?.id else null
-                        val split = FocusInvestment.split(sessions, s.activeTaskId, now, held)
-                        val dt = android.os.SystemClock.elapsedRealtime() - tAgg
-                        VirlinStartup.mark(
-                            "FocusInvestment_AGG",
-                            "stream=${s.id} sessionRows=${sessions.size} durationMs=$dt"
-                        )
-                        split to paused
-                    }.getOrNull()
+            val ticks = flow {
+                while (true) {
+                    emit(clock.now())
+                    delay(1000)
                 }
-                MockData.mutate { display ->
-                    val known = display.map { it.id }.toHashSet()
-                    // Streams created through VirlinActions after the seed get a display row so
-                    // Now/Streams (still MockData-driven) show them at once. Titles are the persisted ones.
-                    val added = domainStreams.filter { it.id !in known }.map { s ->
-                        DisplayStream(
-                            id = s.id,
-                            title = s.title,
-                            subtitle = s.nextHumanAction ?: "",
-                            projectId = s.projectId,
-                            state = toDisplayState(s.state),
-                            nextAction = s.nextHumanAction
+            }
+            launch {
+                executionRepository.streams
+                    .map { list -> list.map { StructuralKey(it) } }
+                    .distinctUntilChanged()
+                    .collect {
+                        val now = clock.now()
+                        val domainStreams = executionRepository.streams.value
+                        val tasks = repository.tasks.value
+                        val splitByStream = refreshFocusCache(domainStreams, executionRepository, now)
+                        fullSync(domainStreams, tasks, now, splitByStream)
+                        VirlinStartup.markOnceMockEmit(
+                            "domainStreams=${domainStreams.size} focus=${domainStreams.count { it.state == WorkStreamState.FOCUS }}"
                         )
                     }
-                    (display + added).filter { it.id in byId }.map { d ->
-                        byId[d.id]?.let {
-                            project(d, it, now, splitByStream[d.id]?.first, splitByStream[d.id]?.second == true).let { row ->
-                                tasksById[it.id]?.let { task -> row.copy(title = task.title,
-                                    subtitle = com.virlin.app.domain.model.TaskHierarchy.ancestry(repository.tasks.value, task.id)
-                                        ?.reversed()?.dropLast(1)?.joinToString(" › ") { node -> node.title }.orEmpty()) } ?: row
+            }
+            launch {
+                ticks.collect { now ->
+                    val domainStreams = executionRepository.streams.value
+                    val timedIds = HashSet<String>()
+                    val byId = HashMap<String, DomainStream>(domainStreams.size)
+                    for (stream in domainStreams) {
+                        byId[stream.id] = stream
+                        if (stream.state == WorkStreamState.FOCUS ||
+                            (stream.state == WorkStreamState.PROCESSING && stream.processingStartedAt != null) ||
+                            stream.state == WorkStreamState.CHECK ||
+                            stream.state == WorkStreamState.SNOOZED
+                        ) timedIds += stream.id
+                    }
+                    if (timedIds.isEmpty()) return@collect
+                    val cached = focusSessionCache.get()
+                    MockData.mutate { display ->
+                        var changed = false
+                        val out = ArrayList<DisplayStream>(display.size)
+                        for (row in display) {
+                            val domain = if (row.id in timedIds) byId[row.id] else null
+                            if (domain == null) {
+                                out += row
+                            } else {
+                                val split = if (domain.state == WorkStreamState.FOCUS) {
+                                    val sessions = cached[domain.id].orEmpty()
+                                    val paused = sessions.none { it.isOpen }
+                                    val held = if (paused) sessions.maxByOrNull { it.startedAt }?.id else null
+                                    FocusInvestment.split(sessions, domain.activeTaskId, now, held) to paused
+                                } else null
+                                val next = tickTimers(row, domain, now, split?.first, split?.second == true)
+                                changed = changed || next != row
+                                out += next
                             }
-                        } ?: d
+                        }
+                        if (changed) out else display
                     }
                 }
-                VirlinStartup.markOnceMockEmit(
-                    "domainStreams=${domainStreams.size} focus=${focusStreams.size}"
+            }
+        }
+    }
+
+    private data class StructuralKey(
+        val id: String,
+        val state: WorkStreamState,
+        val title: String,
+        val projectId: String?,
+        val nextHumanAction: String?,
+        val blockerReason: String?,
+        val processingStartedAt: Instant?,
+        val checkAt: Instant?,
+        val activeTaskId: String?,
+        val attentionRank: Int?,
+        val snoozeReason: com.virlin.app.domain.model.SnoozeReason?,
+        val externalTrackingPaused: Boolean,
+        val updatedAt: Instant,
+    ) {
+        constructor(s: DomainStream) : this(
+            s.id, s.state, s.title, s.projectId, s.nextHumanAction, s.blockerReason,
+            s.processingStartedAt, s.checkAt, s.activeTaskId, s.attentionRank,
+            s.snoozeReason, s.externalTrackingPaused, s.updatedAt
+        )
+    }
+
+    private suspend fun refreshFocusCache(
+        domainStreams: List<DomainStream>,
+        executionRepository: com.virlin.app.domain.repository.ExecutionViewRepository,
+        now: Instant,
+    ): Map<String, Pair<FocusInvestment.Split, Boolean>> {
+        val focusStreams = domainStreams.filter { it.state == WorkStreamState.FOCUS }
+        if (focusStreams.isEmpty()) {
+            focusSessionCache.set(emptyMap())
+            return emptyMap()
+        }
+        val sessionsByStream = HashMap<String, List<FocusSession>>(focusStreams.size)
+        val splitByStream = HashMap<String, Pair<FocusInvestment.Split, Boolean>>(focusStreams.size)
+        for (s in focusStreams) {
+            val sessions = runCatching { executionRepository.getFocusSessions(s.id) }.getOrDefault(emptyList())
+            sessionsByStream[s.id] = sessions
+            val paused = sessions.none { it.isOpen }
+            val held = if (paused) sessions.maxByOrNull { it.startedAt }?.id else null
+            splitByStream[s.id] = FocusInvestment.split(sessions, s.activeTaskId, now, held) to paused
+        }
+        focusSessionCache.set(sessionsByStream)
+        return splitByStream
+    }
+
+    private fun fullSync(
+        domainStreams: List<DomainStream>,
+        tasks: List<com.virlin.app.domain.model.Task>,
+        now: Instant,
+        splitByStream: Map<String, Pair<FocusInvestment.Split, Boolean>>,
+    ) {
+        val byId = domainStreams.associateBy { it.id }
+        val tasksById = tasks.associateBy { it.id }
+        MockData.mutate { display ->
+            val known = display.map { it.id }.toHashSet()
+            val added = domainStreams.filter { it.id !in known }.map { s ->
+                DisplayStream(
+                    id = s.id,
+                    title = s.title,
+                    subtitle = s.nextHumanAction ?: "",
+                    projectId = s.projectId,
+                    state = toDisplayState(s.state),
+                    nextAction = s.nextHumanAction
                 )
+            }
+            (display + added).filter { it.id in byId }.map { d ->
+                val domain = byId[d.id] ?: return@map d
+                var row = project(d, domain, now, splitByStream[domain.id]?.first, splitByStream[domain.id]?.second == true)
+                tasksById[domain.id]?.let { task ->
+                    val crumb = TaskHierarchy.ancestry(tasks, task.id)
+                        ?.reversed()?.dropLast(1)?.joinToString(" › ") { node -> node.title }.orEmpty()
+                    row = row.copy(title = task.title, subtitle = crumb)
+                }
+                row
             }
         }
     }
@@ -102,36 +180,59 @@ object DomainDisplayBridge {
     internal fun stopForTests() {
         job?.cancel()
         job = null
+        focusSessionCache.set(emptyMap())
     }
 
     /** Seed the domain from the initial mock list — once, at start-up. */
     fun seedFromDisplay(display: List<DisplayStream>, now: Instant): List<DomainStream> {
-        // Sibling position within each project (v14). A fresh install has no migration to
-        // backfill it, so the seed assigns it here; leaving every stream at 0 would hand the
-        // new install an order it could not meaningfully change.
         val nextOrder = HashMap<String?, Int>()
         return display
-        .filter { it.id.isNotBlank() && it.id != "s" } // MockData pads the list with placeholder rows
-        .map { d ->
-            DomainStream(
-                id = d.id,
-                title = d.title,
-                projectId = d.projectId,
-                tool = d.title.takeIf { it.contains(" · ") }?.substringBefore(" · "),
-                // Demo seed only: streams that name an external tool are EXTERNAL. Real data will
-                // carry the preference explicitly; the UI resolves via ExecutionModeResolver.
-                executionPreference = if (d.title.contains(" · ") || d.state == StreamState.PROCESSING || d.state == StreamState.NEEDS_YOU)
-                    com.virlin.app.domain.model.ExecutionPreference.EXTERNAL else com.virlin.app.domain.model.ExecutionPreference.HUMAN,
-                state = toDomainState(d.state),
-                nextHumanAction = d.nextAction,
-                blockerReason = d.blockerReason,
-                processingStartedAt = if (d.state == StreamState.PROCESSING) now.minusSeconds(d.processingElapsedSec.toLong()) else null,
-                checkAt = d.checkInRemainingSec?.let { now.plusSeconds(it.toLong()) },
-                sortOrder = nextOrder.merge(d.projectId, 1, Int::plus)!! - 1,
-                createdAt = now,
-                updatedAt = now
-            )
-        }
+            .filter { it.id.isNotBlank() && it.id != "s" }
+            .map { d ->
+                DomainStream(
+                    id = d.id,
+                    title = d.title,
+                    projectId = d.projectId,
+                    tool = d.title.takeIf { it.contains(" · ") }?.substringBefore(" · "),
+                    executionPreference = if (d.title.contains(" · ") || d.state == StreamState.PROCESSING || d.state == StreamState.NEEDS_YOU)
+                        com.virlin.app.domain.model.ExecutionPreference.EXTERNAL else com.virlin.app.domain.model.ExecutionPreference.HUMAN,
+                    state = toDomainState(d.state),
+                    nextHumanAction = d.nextAction,
+                    blockerReason = d.blockerReason,
+                    processingStartedAt = if (d.state == StreamState.PROCESSING) now.minusSeconds(d.processingElapsedSec.toLong()) else null,
+                    checkAt = d.checkInRemainingSec?.let { now.plusSeconds(it.toLong()) },
+                    sortOrder = nextOrder.merge(d.projectId, 1, Int::plus)!! - 1,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            }
+    }
+
+    /** Clock tick: timers only — preserve title/subtitle overlays from the last structural sync. */
+    private fun tickTimers(
+        display: DisplayStream,
+        domain: DomainStream,
+        now: Instant,
+        focus: FocusInvestment.Split?,
+        focusPaused: Boolean,
+    ): DisplayStream {
+        val newState = toDisplayState(domain.state)
+        val checkIn = domain.checkAt?.let { Duration.between(now, it).seconds.toInt() }
+        val focusSec = focus?.currentSeconds?.coerceIn(0L, Int.MAX_VALUE.toLong())?.toInt()
+        val priorFocusInvestedSec = focus?.priorSeconds?.coerceIn(0L, Int.MAX_VALUE.toLong())?.toInt() ?: 0
+        val processingSec = domain.processingStartedAt?.let { Duration.between(it, now).seconds.toInt().coerceAtLeast(0) }
+        return display.copy(
+            state = newState,
+            checkInRemainingSec = when (domain.state) {
+                WorkStreamState.PROCESSING, WorkStreamState.SNOOZED, WorkStreamState.CHECK -> checkIn ?: display.checkInRemainingSec
+                else -> null
+            },
+            processingElapsedSec = processingSec ?: display.processingElapsedSec,
+            focusInvestedSec = focusSec ?: 0,
+            priorFocusInvestedSec = if (domain.state == WorkStreamState.FOCUS) priorFocusInvestedSec else 0,
+            focusPaused = domain.state == WorkStreamState.FOCUS && focusPaused,
+            isOverdue = newState == StreamState.NEEDS_YOU && (checkIn ?: 0) < 0
+        )
     }
 
     private fun project(
@@ -157,8 +258,6 @@ object DomainDisplayBridge {
                 else -> null
             },
             processingElapsedSec = processingSec ?: display.processingElapsedSec,
-            // Open FocusSession is authoritative for the current session. Otherwise keep the
-            // display counter (MockTimerEngine). Seed starts at 0 so first paint is not a fake 32:35.
             focusInvestedSec = focusSec ?: 0,
             priorFocusInvestedSec = if (domain.state == WorkStreamState.FOCUS) priorFocusInvestedSec else 0,
             focusPaused = domain.state == WorkStreamState.FOCUS && focusPaused,

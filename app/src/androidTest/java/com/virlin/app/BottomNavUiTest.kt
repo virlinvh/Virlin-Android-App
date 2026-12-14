@@ -9,9 +9,6 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.printToLog
 
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.hasAnyDescendant
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -50,8 +47,8 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * Root bottom navigation (Now · Streams · Pulse · Inbox): items, selection, single-instance
- * tabs, Inbox = the real capture Inbox, live badge, back behaviour and Orb clearance.
+ * Root bottom navigation (Now · Projects · Momentum · Apps): items, selection, single-instance
+ * tabs, Apps opens the capture Inbox with no dock badge, back behaviour and Orb clearance.
  */
 class BottomNavUiTest {
 
@@ -70,7 +67,6 @@ class BottomNavUiTest {
     private fun touch(t: String, after: Long = 700) { runCatching { tag(t).performScrollTo() }.onSuccess { pump(400) }; tag(t).performTouchInput { click() }; pump(after) }
     private fun tap(d: RootDestination) { tag(bottomNavItemTag(d)).performClick(); pump(600) }
     private fun repo() = VirlinGraph.repository
-    private fun badge(n: Int) = composeRule.onNode(hasTestTag(InboxBadgeTag) and hasAnyDescendant(hasText("$n")), useUnmergedTree = true).assertIsDisplayed()
     private fun inboxCount() = repo().captures.value.count { it.status == CaptureStatus.INBOX }
     private fun archiveAll() = runBlocking { repo().captures.value.filter { it.status == CaptureStatus.INBOX }.forEach { VirlinGraph.actions.archiveCapture(it.id) } }
 
@@ -119,39 +115,35 @@ class BottomNavUiTest {
         }
     }
 
-    @Test fun inbox_badge_is_live_and_inbox_tab_is_the_real_capture_inbox() {
+    @Test fun apps_tab_has_no_badge_and_opens_the_real_capture_inbox() {
         archiveAll(); pump(400)
         tag(InboxBadgeTag).assertDoesNotExist()
-        // save through the Orb's CAPTURE mode → badge appears with the real count
+        // save through the Orb's CAPTURE mode — count lives in Inbox, not on the Apps icon
         composeRule.onNodeWithTag(VirlinOrbTestTag).performTouchInput { click() }; pump(800)
         tag(AgentShellTestTag).assertIsDisplayed()
         composeRule.onNodeWithTag(agentModeTag(AgentMode.CAPTURE)).performClick(); pump(400)
-        composeRule.onNodeWithTag(AgentComposerTestTag).performTextInput("Badge check one"); pump(300)
+        composeRule.onNodeWithTag(AgentComposerTestTag).performTextInput("Apps tab capture one"); pump(300)
         composeRule.onNodeWithTag(CaptureSaveInboxTestTag).performClick(); pump(1200)
-        Espresso.closeSoftKeyboard(); pump(400)                      // Back must close the Agent, not just the IME
+        Espresso.closeSoftKeyboard(); pump(400)
         Espresso.pressBack(); pump(900)
         if (runCatching { tag(AgentShellTestTag).assertIsDisplayed() }.isSuccess) { Espresso.pressBack(); pump(900) }
         tag(AgentShellTestTag).assertDoesNotExist()
         val one = inboxCount(); check(one == 1) { "inbox=$one" }
-        tag(InboxBadgeTag).assertIsDisplayed()
-        badge(1)
-        // a second capture straight through the domain (same path the Agent uses) → 2
-        runBlocking { VirlinGraph.actions.createCapture(CreateCapture(CaptureType.NOTE, "Badge check two", context = CaptureContext.None)) }; pump(400)
-        badge(2)
-        // Inbox tab shows the same capture rows; archive from the detail → badge decrements; restore → increments
+        tag(InboxBadgeTag).assertDoesNotExist()
+        runBlocking { VirlinGraph.actions.createCapture(CreateCapture(CaptureType.NOTE, "Apps tab capture two", context = CaptureContext.None)) }; pump(400)
+        tag(InboxBadgeTag).assertDoesNotExist()
         openInbox(); tag(InboxScreenTag).assertIsDisplayed()
-        val item = repo().captures.value.first { it.content == "Badge check two" }
+        val item = repo().captures.value.first { it.content == "Apps tab capture two" }
         touch(captureRowTag(item.id))
         tag(CaptureDetailTag).assertIsDisplayed()
         touch(CaptureArchiveTag, 900)
         check(inboxCount() == 1) { "after archive ${inboxCount()}" }
-        badge(1)
+        tag(InboxBadgeTag).assertDoesNotExist()
         touch(captureFilterTag(CaptureFilter.ARCHIVED))
         touch(captureRowTag(item.id))
         touch(CaptureRestoreTag, 900)
         check(inboxCount() == 2) { "after restore ${inboxCount()}" }
-        badge(2)
-        // capture detail → Back (‹ Back) → Inbox list, still on the Inbox tab
+        tag(InboxBadgeTag).assertDoesNotExist()
         touch(captureFilterTag(CaptureFilter.INBOX))
         touch(captureRowTag(item.id)); tag(CaptureDetailTag).assertIsDisplayed()
         touch(CaptureCloseTag)

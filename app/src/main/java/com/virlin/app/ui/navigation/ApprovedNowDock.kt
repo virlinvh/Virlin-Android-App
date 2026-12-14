@@ -45,50 +45,66 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private const val GlideMillis = 240
+/** Emphasized decelerate: moves immediately, settles softly — feels faster than FastOutSlowIn. */
+private val GlideEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+private const val GlideMillis = 165
 
 /** One shared dock navigates to the existing pages; it never owns destination content. */
 @Composable
+@Suppress("UNUSED_PARAMETER") // count kept so callers stay stable; Apps no longer shows a badge.
 internal fun ApprovedNowDock(route: String, count: Int, onNavigate: (String) -> Unit, modifier: Modifier = Modifier) {
     fun indexOf(r: String?) = RootDestination.entries.indexOfFirst { it.route == r }.coerceAtLeast(0)
     val reduced = !ValueAnimator.areAnimatorsEnabled()
     val position = remember { Animatable(indexOf(route).toFloat()) }
     val stretch = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-    // The tapped tab, while the bubble travels to it. Navigation starts only once the bubble
-    // has arrived, so the destination's first (heavy) frame never stalls the bubble mid-flight.
+    // Optimistic selection + bubble start on the tap. Do NOT wait for NavController/route —
+    // heavy destination composition used to stall the bubble until the page finished building.
     var pending by remember { mutableStateOf<String?>(null) }
     var travel by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     suspend fun glideTo(target: Int) {
-        if (reduced) { position.snapTo(target.toFloat()); stretch.snapTo(0f); return }
-        if (position.value == target.toFloat()) return
-        coroutineScope {
-            launch {
-                stretch.animateTo(1f, tween(GlideMillis / 2, easing = FastOutSlowInEasing))
-                stretch.animateTo(0f, tween(GlideMillis / 2, easing = FastOutSlowInEasing))
+        if (reduced) {
+            position.snapTo(target.toFloat())
+            stretch.snapTo(0f)
+            return
+        }
+        try {
+            if (abs(position.value - target.toFloat()) < 0.001f) return
+            coroutineScope {
+                launch {
+                    stretch.animateTo(1f, tween(GlideMillis / 2, easing = FastOutLinearInEasing))
+                    stretch.animateTo(0f, tween(GlideMillis / 2, easing = LinearOutSlowInEasing))
+                }
+                position.animateTo(target.toFloat(), tween(GlideMillis, easing = GlideEasing))
             }
-            position.animateTo(target.toFloat(), tween(GlideMillis, easing = FastOutSlowInEasing))
+            position.snapTo(target.toFloat())
+        } finally {
+            // Cancelled mid-flight used to leave the bubble squashed — that reads as a glitch.
+            stretch.snapTo(0f)
         }
     }
-    // Back presses and other route changes move the bubble too; a tap already in flight yields.
+    // External route changes (back / deep link) move the bubble. When this tap's pending route
+    // lands, only clear pending — never restart the in-flight glide (that hitch felt like lag).
     LaunchedEffect(route) {
-        if (pending != null && pending != route) travel?.cancel()
+        if (pending == route) {
+            pending = null
+            return@LaunchedEffect
+        }
+        travel?.cancel()
         pending = null
-        glideTo(indexOf(route))
+        travel = scope.launch { glideTo(indexOf(route)) }
     }
     val onTap: (String) -> Unit = { target ->
-        if (target == route && pending == null) onNavigate(target)
-        else if (target != (pending ?: route)) {
+        if (target != (pending ?: route)) {
             pending = target
             travel?.cancel()
-            travel = scope.launch {
-                glideTo(indexOf(target))
-                onNavigate(target)
-            }
+            travel = scope.launch { glideTo(indexOf(target)) }
         }
+        // Navigate in the same tap. The bubble is already optimistic via [pending]; root-tab
+        // NavHost uses no cross-fade so destination work cannot retime the glide.
+        onNavigate(target)
     }
     val shownRoute = pending ?: route
-    val index by remember { derivedStateOf { position.value } }
     Box(modifier.fillMaxWidth().testTag(BottomNavTag).drawWithCache {
         val w = size.width; val h = size.height
         val rose = Brush.radialGradient(listOf(Color(0xFFFF9DB4), Color(0x99FFC3CE), Color.Transparent), Offset(0f,h), w*.7f)
@@ -138,11 +154,22 @@ internal fun ApprovedNowDock(route: String, count: Int, onNavigate: (String) -> 
                 cubicTo(s.width*1.18f,s.height*.82f,s.width*.75f,s.height*1.06f,s.width*.32f,s.height*.95f)
                 cubicTo(s.width*.08f,s.height*.9f,-s.width*.03f,s.height*.72f,s.width*.06f,s.height*.49f); close()
             } }
-            Box(Modifier.offset { IntOffset(with(density) { (slot*(index+.08f)).toPx() }.roundToInt(), 1) }
+            val accent = com.virlin.app.ui.theme.LocalNowAccent.current
+            // Idle chrome uses ink tones so pale themes stay readable on the white dock.
+            val idleIcon = accent.ink
+            val idleLabel = accent.ink
+            // Read Animatable values only in layout/draw lambdas — never as composed state —
+            // so the bubble can glide without recomposing every tab every frame.
+            Box(Modifier.offset {
+                    IntOffset(with(density) { (slot * (position.value + .08f)).toPx() }.roundToInt(), 1)
+                }
                 .width(slot*.84f).height(68.dp).graphicsLayer {
                     scaleX = 1f + .13f*stretch.value; scaleY = 1f - .12f*stretch.value
-                    shape = blob; shadowElevation = 4.dp.toPx()
-                }.background(Brush.linearGradient(listOf(Color(0xFFFF8DA8), Color(0xFFFA6083), Color(0xFFEC3B67))), blob))
+                    shape = blob
+                    shadowElevation = (if (accent.isLight) 10.dp else 4.dp).toPx()
+                    ambientShadowColor = accent.shadowAmbient
+                    spotShadowColor = accent.shadowSpot
+                }.background(Brush.linearGradient(listOf(accent.mid, accent.strong, accent.deepest)), blob))
             val base = when {
                 slot >= 92.dp -> 14f
                 slot >= 80.dp -> 12.5f
@@ -159,31 +186,26 @@ internal fun ApprovedNowDock(route: String, count: Int, onNavigate: (String) -> 
                 RootDestination.entries.forEachIndexed { slotIndex, destination ->
                     val active = shownRoute == destination.route
                     // How much of the bubble sits under this tab; read only while drawing, so the
-                    // white/purple hand-over follows the bubble without recomposing per frame.
+                    // white/theme hand-over follows the bubble without recomposing per frame.
                     val onBubble = { (1f - abs(position.value - slotIndex) * 1.4f).coerceIn(0f, 1f) }
                     val interaction = remember { MutableInteractionSource() }
                     val pressed by interaction.collectIsPressedAsState()
-                    val pressScale by animateFloatAsState(if (pressed && !reduced) .92f else 1f,
-                        tween(if (pressed) 90 else 180, easing = FastOutSlowInEasing), label = "dockPress")
+                    val pressScale by animateFloatAsState(if (pressed && !reduced) .94f else 1f,
+                        tween(if (pressed) 70 else 140, easing = FastOutSlowInEasing), label = "dockPress")
                     // No ripple: the travelling bubble and this press scale are the only feedback.
                     Column(Modifier.weight(1f).fillMaxHeight().testTag(bottomNavItemTag(destination))
-                        .semantics { contentDescription = if (destination == RootDestination.INBOX && count > 0) "${destination.label}, $count in inbox" else destination.label }
+                        .semantics { contentDescription = destination.label }
                         .selectable(active, interactionSource = interaction, indication = null, role = Role.Tab,
                             onClick = { onTap(destination.route) })
                         .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
                         .padding(top = 10.dp, bottom = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         Box {
-                            Box(Modifier.graphicsLayer { alpha = 1f - onBubble() }) { DockIcon(destination, false, Color(0xFF6B2997)) }
-                            Box(Modifier.graphicsLayer { alpha = onBubble() }) { DockIcon(destination, true, Color.White) }
-                            if (destination == RootDestination.INBOX && count > 0) Box(Modifier.align(Alignment.TopEnd)
-                                .offset(x = 16.dp, y = (-9).dp).testTag(InboxBadgeTag)
-                                .defaultMinSize(minWidth = 21.dp, minHeight = 21.dp)
-                                .background(Color.White, androidx.compose.foundation.shape.CircleShape)
-                                .padding(1.5.dp)
-                                .background(Brush.verticalGradient(listOf(Color(0xFF37EDBD), Color(0xFF00B78B))), androidx.compose.foundation.shape.CircleShape)
-                                .padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
-                                Text(if (count > 99) "99+" else "$count", color = Color.White, fontFamily = NowApprovedFont, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                            Box(Modifier.graphicsLayer { alpha = 1f - onBubble() }) {
+                                DockIcon(destination, active = false, tint = idleIcon)
+                            }
+                            Box(Modifier.graphicsLayer { alpha = onBubble() }) {
+                                DockIcon(destination, active = true, tint = Color.White)
                             }
                         }
                         Spacer(Modifier.height(3.dp))
@@ -200,7 +222,7 @@ internal fun ApprovedNowDock(route: String, count: Int, onNavigate: (String) -> 
                                 translationY = -liftPx * b
                             }
                         }, contentAlignment = Alignment.Center) {
-                            Text(destination.label, Modifier.graphicsLayer { alpha = 1f - onBubble() }, color = Color(0xFF4A1A78),
+                            Text(destination.label, Modifier.graphicsLayer { alpha = 1f - onBubble() }, color = idleLabel,
                                 fontFamily = NowApprovedFont, fontSize = labelSize, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                             Text(destination.label, Modifier.clearAndSetSemantics {}.graphicsLayer { alpha = onBubble() }, color = Color.White,
                                 fontFamily = NowApprovedFont, fontSize = labelSize, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
@@ -212,29 +234,40 @@ internal fun ApprovedNowDock(route: String, count: Int, onNavigate: (String) -> 
     }
 }
 
-/** Momentum and Apps use the reference's drawn icons; Now and Projects keep their vectors. */
+/**
+ * Now / Projects use vector icons. Momentum is rising saved progress (bars + peak).
+ * Apps is a plain grid — no badge. [tint] is the app theme idle shade, or white on the bubble.
+ */
 @Composable
 private fun DockIcon(destination: RootDestination, active: Boolean, tint: Color) {
     when (destination) {
         RootDestination.PULSE -> Canvas(Modifier.size(26.dp)) {
             val w = size.width
-            fun p(x: Float, y: Float) = Offset(w * x, w * y)
-            val stick = if (active) SolidColor(Color.White)
-                else Brush.linearGradient(listOf(Color(0xFF9B5CF6), Color(0xFF5B21B6)), p(.1f, .9f), p(.55f, .45f))
-            val ball = if (active) SolidColor(Color.White)
-                else Brush.radialGradient(listOf(Color(0xFF8DFFE0), Color(0xFF14C79E), Color(0xFF0A8F74)), p(.6f, .3f), w * .35f)
-            drawLine(stick, p(.16f, .84f), p(.52f, .48f), w * .17f, StrokeCap.Round)
-            drawLine(if (active) SolidColor(Color.White) else SolidColor(Color(0xFF14B894)), p(.55f, .45f), p(.82f, .22f), w * .07f)
-            drawLine(if (active) SolidColor(Color.White) else SolidColor(Color(0xFF14B894)), p(.55f, .45f), p(.84f, .64f), w * .07f)
-            drawCircle(ball, w * .14f, p(.55f, .45f))
-            drawCircle(ball, w * .13f, p(.83f, .2f))
-            drawCircle(ball, w * .12f, p(.85f, .66f))
+            val paint = SolidColor(tint)
+            val barW = w * .17f
+            val gap = w * .09f
+            val base = w * .9f
+            val heights = floatArrayOf(.36f, .56f, .78f)
+            var x = w * .14f
+            heights.forEach { h ->
+                val top = base - w * h
+                drawRoundRect(paint, Offset(x, top), Size(barW, base - top), CornerRadius(barW * .45f))
+                x += barW + gap
+            }
+            // Peak spark — gains kept / motivating upward finish.
+            val peak = Offset(w * .82f, w * .16f)
+            drawCircle(paint, w * .1f, peak)
+            drawLine(paint, Offset(peak.x, peak.y - w * .14f), Offset(peak.x, peak.y + w * .02f),
+                w * .07f, StrokeCap.Round)
+            drawLine(paint, Offset(peak.x - w * .08f, peak.y - w * .05f),
+                Offset(peak.x, peak.y - w * .14f), w * .07f, StrokeCap.Round)
+            drawLine(paint, Offset(peak.x + w * .08f, peak.y - w * .05f),
+                Offset(peak.x, peak.y - w * .14f), w * .07f, StrokeCap.Round)
         }
         RootDestination.INBOX -> Canvas(Modifier.size(25.dp)) {
             val cell = size.width * .27f
             val gap = (size.width - cell * 3) / 2
-            val fill = if (active) SolidColor(Color.White)
-                else Brush.verticalGradient(listOf(Color(0xFFB27BFF), Color(0xFF7C3AED), Color(0xFF6022C8)))
+            val fill = SolidColor(tint)
             for (r in 0 until 3) for (c in 0 until 3) drawRoundRect(fill,
                 Offset(c * (cell + gap), r * (cell + gap)), Size(cell, cell), CornerRadius(cell * .3f))
         }

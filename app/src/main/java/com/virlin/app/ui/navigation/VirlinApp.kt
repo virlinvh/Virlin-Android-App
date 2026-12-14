@@ -167,6 +167,8 @@ fun VirlinApp(agentViewModel: VirlinAgentViewModel = viewModel()) {
     // The capture Inbox and the map picker are now reached FROM Apps, so the shell treats them
     // as Apps: the footer and Orb stay and the Apps tab stays selected.
     val appsSubRoute = currentRoute == "inbox" || currentRoute == "desktop_connect" ||
+        currentRoute == com.virlin.app.ui.apps.AppsSettingsRoute ||
+        currentRoute == com.virlin.app.ui.apps.AppsCustomizationRoute ||
         currentRoute.startsWith("apps_mind_maps")
     // A project's Pulse drilldown is still Pulse.
     val pulseSubRoute = currentRoute.startsWith("pulse_project/")
@@ -241,6 +243,10 @@ fun VirlinApp(agentViewModel: VirlinAgentViewModel = viewModel()) {
 
     val agentOrbDrawSize = minOf(OrbSize, agentOrbSlotSize)
 
+    val nowAccent = com.virlin.app.ui.theme.rememberNowAccentPalette()
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.virlin.app.ui.theme.LocalNowAccent provides nowAccent,
+    ) {
     Box(Modifier.fillMaxSize()) {
     OrbTravelLayout(
         nowSlot = nowSlot,
@@ -307,8 +313,8 @@ fun VirlinApp(agentViewModel: VirlinAgentViewModel = viewModel()) {
                 navController = navController,
                 startDestination = "now",
                 modifier = Modifier.fillMaxSize(),
-                // Opening an item from a Page slides it in; switching bottom-bar tabs is a short
-                // fade-through; everything else keeps the library default (a 700 ms cross-fade).
+                // Opening an item from a Page slides it in; root-tab switches use no cross-fade
+                // (the dock bubble is the motion). Everything else keeps the library default.
                 enterTransition = {
                     (if (reducedMotion) null else pageOpenEnter()) ?: rootTabEnter() ?: fadeIn(animationSpec = tween(700))
                 },
@@ -349,9 +355,29 @@ fun VirlinApp(agentViewModel: VirlinAgentViewModel = viewModel()) {
                         // nearest real screen — it is not a Pages home and is not called one.
                         onOpenPages = { openRedesignedNotes(null, null) },
                         onOpenDesktopConnect = { navController.navigate("desktop_connect") },
+                        onOpenSettings = {
+                            navController.navigate(com.virlin.app.ui.apps.AppsSettingsRoute) {
+                                launchSingleTop = true
+                            }
+                        },
                         // Flashcards has no feature behind it, so the tile stays disabled.
                         flashcardsAvailable = false,
                         animateIcons = !reducedMotion,
+                    )
+                }
+                composable(com.virlin.app.ui.apps.AppsSettingsRoute) {
+                    com.virlin.app.ui.apps.AppsSettingsScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenCustomization = {
+                            navController.navigate(com.virlin.app.ui.apps.AppsCustomizationRoute) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
+                }
+                composable(com.virlin.app.ui.apps.AppsCustomizationRoute) {
+                    com.virlin.app.ui.apps.AppsCustomizationScreen(
+                        onBack = { navController.popBackStack() },
                     )
                 }
                 composable("desktop_connect") {
@@ -867,6 +893,7 @@ fun VirlinApp(agentViewModel: VirlinAgentViewModel = viewModel()) {
         )
     }
     } // Box
+    } // LocalNowAccent
 }
 
 /** Controlled startup failure — pearl canvas, no black screen. */

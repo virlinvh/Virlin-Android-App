@@ -79,18 +79,19 @@ internal fun NowEmptyFocusCard(
             val pressed by interaction.collectIsPressedAsState()
             val press by animateFloatAsState(
                 if (pressed && android.animation.ValueAnimator.areAnimatorsEnabled()) .97f else 1f, tween(120), label = "chooseTaskPress")
+            val accent = com.virlin.app.ui.theme.LocalNowAccent.current
             Box(Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 54.dp).testTag("now_choose_task")
                 .clickable(interactionSource = interaction, indication = null, role = Role.Button,
                     onClickLabel = chooseTaskLabel, onClick = onChooseTask)
                 .graphicsLayer { scaleX = press; scaleY = press }
-                .shadow(5.dp, shape, ambientColor = Color(0xFF0ABFAE), spotColor = Color(0xFF0ABFAE))
-                .background(Color(0xFFC7104C), shape)
+                .shadow(if (accent.isLight) 10.dp else 5.dp, shape, ambientColor = accent.shadowAmbient, spotColor = accent.shadowSpot)
+                .background(accent.deepest, shape)
                 .padding(bottom = 5.dp)
                 .clip(shape)
-                .background(Brush.verticalGradient(listOf(Color(0xFFFF819E), Color(0xFFFF3779))))
-                .border(1.5.dp, Color(0xFFFFB0CA), shape)
+                .background(Brush.verticalGradient(listOf(accent.mid, accent.deepest)))
+                .border(1.5.dp, accent.light, shape)
                 .padding(if (compact) 10.dp else 13.dp), contentAlignment = Alignment.Center) {
-                Text("CHOOSE A TASK", color = Color.White, fontFamily = NowApprovedFont, fontSize = 15.sp,
+                Text("CHOOSE A TASK", color = accent.onAccent, fontFamily = NowApprovedFont, fontSize = 15.sp,
                     letterSpacing = .4.sp, fontWeight = FontWeight.Black, maxLines = 1)
             }
             })

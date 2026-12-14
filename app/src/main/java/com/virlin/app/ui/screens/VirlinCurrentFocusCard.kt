@@ -99,9 +99,6 @@ import kotlin.math.max
 import kotlin.math.sin
 
 private val Ink = Color(0xFF21082F)
-private val Forest = Color(0xFF542277)
-private val Muted = Color(0xFF765989)
-private val Live = Color(0xFF00C974)
 
 private val FocusSans = NowApprovedFont
 
@@ -143,13 +140,16 @@ fun VirlinCurrentFocusCard(
     val lifecycleState by lifecycle.currentStateFlow.collectAsState()
     val motion = android.animation.ValueAnimator.areAnimatorsEnabled() &&
         lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+    val accent = com.virlin.app.ui.theme.LocalNowAccent.current
+    val forest = accent.ink
+    val muted = accent.mutedInk
     val cardShape = NowFocusOutline
     val cardSize = remember { mutableStateOf(IntSize.Zero) }
     Box(
         modifier = modifier
             .fillMaxWidth()
             .onSizeChanged { cardSize.value = it }
-            .shadow(7.dp, cardShape, ambientColor = Color(0xFF39877B), spotColor = Color(0xFF39877B))
+            .shadow(accent.cardElevation, cardShape, ambientColor = accent.shadowAmbient, spotColor = accent.shadowSpot)
             .clip(cardShape),
     ) {
         // Static reference artwork; only the real timer and pressed controls animate.
@@ -231,7 +231,7 @@ fun VirlinCurrentFocusCard(
                                 val parent = index == crumbs.lastIndex
                                 Text(
                                     compactFocusHierarchyLabel(fullName),
-                                    color = if (parent) Forest else Muted,
+                                    color = if (parent) forest else muted,
                                     fontFamily = FocusSans,
                                     fontSize = 12.5.sp, lineHeight = 18.sp,
                                     fontWeight = if (parent) FontWeight.SemiBold else FontWeight.Medium,
@@ -264,10 +264,10 @@ fun VirlinCurrentFocusCard(
                 }
             }
 
+            val underline = accent.strong
             Canvas(Modifier.align(Alignment.CenterHorizontally).padding(start = 54.dp).size(76.dp, 8.dp)) {
-                val highlight = Color(0xFFFFE000)
-                drawLine(highlight, Offset(0f, size.height*.6f), Offset(size.width*.8f, 1f), 3.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
-                drawLine(highlight, Offset(size.width*.35f, size.height*.95f), Offset(size.width, size.height*.45f), 2.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(underline, Offset(0f, size.height*.6f), Offset(size.width*.8f, 1f), 3.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(underline, Offset(size.width*.35f, size.height*.95f), Offset(size.width, size.height*.45f), 2.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
             }
             Spacer(Modifier.height(10.dp * gap))
             },
@@ -275,12 +275,12 @@ fun VirlinCurrentFocusCard(
             bottom = {
             Spacer(Modifier.height(10.dp * gap))
             Row(Modifier.align(Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(5.dp).background(Color(0xFF00CBB3), CircleShape))
+                Box(Modifier.size(5.dp).background(accent.deepest, CircleShape))
                 Spacer(Modifier.width(8.dp))
                     Text("CURRENT SESSION", color = Ink, fontFamily = FocusSans,
                     fontSize = 10.5.sp, letterSpacing = 1.6.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.width(8.dp))
-                Box(Modifier.size(5.dp).background(Color(0xFF00CBB3), CircleShape))
+                Box(Modifier.size(5.dp).background(accent.deepest, CircleShape))
             }
 
             if (motto != null) {
@@ -292,7 +292,7 @@ fun VirlinCurrentFocusCard(
                         .padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("✦", color = Forest, fontSize = 16.sp)
+                    Text("✦", color = forest, fontSize = 16.sp)
                     Spacer(Modifier.width(9.dp))
                     Text(motto, color = Ink, fontFamily = FocusSans, fontSize = 13.5.sp,
                         fontWeight = FontWeight.Medium)
@@ -412,6 +412,9 @@ private fun DrawScope.blob(brush: Brush, radius: Float, x: Float, y: Float) {
 @Composable
 internal fun LivePill(label: String, breathing: Boolean, compact: Boolean = false) {
     val shape = NowPillShape
+    val accent = com.virlin.app.ui.theme.LocalNowAccent.current
+    val live = accent.deepest
+    val liveSoft = accent.light
     val halo: State<Float> = if (breathing) {
         rememberInfiniteTransition(label = "focusLive").animateFloat(
             0f, 1f,
@@ -423,7 +426,7 @@ internal fun LivePill(label: String, breathing: Boolean, compact: Boolean = fals
     }
     Row(
         Modifier.clip(shape)
-            .background(Brush.verticalGradient(listOf(Color(0xFFE2FFE8), Color(0xFFBEF9D9))))
+            .background(Brush.verticalGradient(listOf(accent.lightest, accent.light)))
             .padding(start = if (compact) 7.dp else 9.dp, end = if (compact) 9.dp else 12.dp,
                 top = if (compact) 5.dp else 7.dp, bottom = if (compact) 5.dp else 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -432,10 +435,10 @@ internal fun LivePill(label: String, breathing: Boolean, compact: Boolean = fals
             val c = center
             val p = halo.value
             if (p >= 0f) {
-                drawCircle(Live.copy(alpha = .38f * (1f - p)), radius = size.minDimension * (.26f + .26f * p), center = c)
+                drawCircle(live.copy(alpha = .38f * (1f - p)), radius = size.minDimension * (.26f + .26f * p), center = c)
             }
             val r = size.minDimension * .34f
-            drawCircle(Brush.radialGradient(listOf(Color(0xFF9BFFB0), Live, Color(0xFF00893F)),
+            drawCircle(Brush.radialGradient(listOf(liveSoft, live, accent.deepest),
                 center = Offset(c.x - r * .35f, c.y - r * .4f), radius = r * 1.6f), radius = r, center = c)
         }
         Spacer(Modifier.width(if (compact) 4.dp else 6.dp))
@@ -454,11 +457,12 @@ private fun MetricPill(
     modifier: Modifier = Modifier,
 ) {
     val shape = NowPillShape
-    val tint = if (active) Forest else Muted
+    val accent = com.virlin.app.ui.theme.LocalNowAccent.current
+    val tint = if (active) accent.ink else accent.mutedInk
     Row(
         modifier.clip(shape)
-            .background(Brush.verticalGradient(listOf(Color(0xFFF9EFFF), Color(0xFFEADCF8))))
-            .border(1.5.dp, Color(0xFFD9C2F7), shape)
+            .background(Brush.verticalGradient(listOf(accent.lightest, accent.light)))
+            .border(1.5.dp, accent.mid, shape)
             .padding(horizontal = if (compact) 9.dp else 12.dp, vertical = if (compact) 5.dp else 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -492,12 +496,12 @@ private fun ShrinkToFitText(text: String, style: TextStyle, maxSize: TextUnit, m
 
 @Composable
 private fun ProjectChip(name: String) {
-    val shape = RoundedCornerShape(50)
+    val accent = com.virlin.app.ui.theme.LocalNowAccent.current
     Row(
         Modifier.padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(name, color = Forest, fontFamily = FocusSans, fontSize = 12.5.sp, lineHeight = 18.sp,
+        Text(name, color = accent.ink, fontFamily = FocusSans, fontSize = 12.5.sp, lineHeight = 18.sp,
             fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.testTag(FocusProjectTag))
     }
@@ -505,13 +509,15 @@ private fun ProjectChip(name: String) {
 
 @Composable
 private fun CrumbSeparator() {
-    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Muted.copy(alpha = .55f),
+    val accent = com.virlin.app.ui.theme.LocalNowAccent.current
+    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = accent.mutedInk.copy(alpha = .7f),
         modifier = Modifier.padding(horizontal = 1.dp).size(14.dp))
 }
 
 @Composable
 private fun NextRow(action: String, estimate: String) {
     val shape = RoundedCornerShape(18.dp)
+    val accent = com.virlin.app.ui.theme.LocalNowAccent.current
     Row(
         Modifier.fillMaxWidth().clip(shape)
             .background(Color.White.copy(alpha = .78f))
@@ -519,20 +525,20 @@ private fun NextRow(action: String, estimate: String) {
             .padding(start = 10.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(30.dp).clip(CircleShape).background(Forest), contentAlignment = Alignment.Center) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = Color.White,
+        Box(Modifier.size(30.dp).clip(CircleShape).background(accent.deepest), contentAlignment = Alignment.Center) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = accent.onAccent,
                 modifier = Modifier.size(16.dp))
         }
         Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
-            Text("NEXT", color = Muted, fontFamily = FocusSans, fontSize = 9.5.sp,
+            Text("NEXT", color = accent.mutedInk, fontFamily = FocusSans, fontSize = 9.5.sp,
                 letterSpacing = 1.2.sp, fontWeight = FontWeight.Bold)
             Text(action, color = Ink, fontFamily = FocusSans, fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (estimate.isNotBlank()) {
             Spacer(Modifier.width(8.dp))
-            Text(estimate, color = Muted, fontFamily = FocusSans, fontSize = 11.5.sp, maxLines = 1)
+            Text(estimate, color = accent.mutedInk, fontFamily = FocusSans, fontSize = 11.5.sp, maxLines = 1)
         }
     }
 }
@@ -540,6 +546,7 @@ private fun NextRow(action: String, estimate: String) {
 @Composable
 private fun FlipTime(value: String) {
     val digits = value.filter(Char::isDigit).padStart(4, '0').takeLast(4)
+    val accent = com.virlin.app.ui.theme.LocalNowAccent.current
     BoxWithConstraints(contentAlignment = Alignment.Center) {
         val tileWidth: Dp = if (maxWidth < 340.dp) 47.dp else 55.dp
         val tileHeight: Dp = if (maxWidth < 340.dp) 66.dp else 76.dp
@@ -547,7 +554,7 @@ private fun FlipTime(value: String) {
             FlipDigit(digits[0], tileWidth, tileHeight)
             Spacer(Modifier.width(3.dp))
             FlipDigit(digits[1], tileWidth, tileHeight)
-            Text(":", Modifier.padding(horizontal = 6.dp), color = Forest,
+            Text(":", Modifier.padding(horizontal = 6.dp), color = accent.deepest,
                 fontSize = 40.sp, fontWeight = FontWeight.Bold)
             FlipDigit(digits[2], tileWidth, tileHeight)
             Spacer(Modifier.width(3.dp))
@@ -558,9 +565,10 @@ private fun FlipTime(value: String) {
 
 @Composable
 private fun FlipDigit(digit: Char, width: Dp, height: Dp) {
+    val accent = com.virlin.app.ui.theme.LocalNowAccent.current
     Box(
         Modifier.size(width, height).clip(RoundedCornerShape(10.dp))
-            .background(Brush.verticalGradient(listOf(Color(0xFF1E3030), Color(0xFF102221))))
+            .background(Brush.verticalGradient(listOf(accent.strong, accent.deepest, Color(0xFF21082F))))
     ) {
         Text(digit.toString(), Modifier.align(Alignment.Center), color = Color.White,
             fontSize = if (width < 50.dp) 43.sp else 50.sp,
@@ -604,26 +612,39 @@ private fun FocusAction(
             pop.animateTo(1f, spring(dampingRatio = .4f, stiffness = 380f))
         }
     }
+    val accent = com.virlin.app.ui.theme.LocalNowAccent.current
+    val doneFill = Brush.verticalGradient(listOf(accent.mid, accent.deepest))
     Row(
         modifier.height(if (compact) 48.dp else 54.dp)
             .graphicsLayer { val s = pressScale * pop.value; scaleX = s; scaleY = s }
-            .shadow(5.dp, shape, ambientColor = Color(0xFF0ABFAE), spotColor = Color(0xFF0ABFAE))
-            .background(if (primary) lerp(Color(0xFFC7104C), DoneBase, fill) else Color(0xFFA141EF), shape)
+            .shadow(if (accent.isLight) 10.dp else 5.dp, shape, ambientColor = accent.shadowAmbient, spotColor = accent.shadowSpot)
+            .background(
+                if (primary) lerp(accent.deepest, accent.strong, fill)
+                else if (accent.isLight) Color.White
+                else accent.mid,
+                shape,
+            )
             .padding(bottom = 5.dp)
             .clip(shape)
             .background(
-                if (primary) Brush.verticalGradient(listOf(Color(0xFFFF819E), Color(0xFFFF3779)))
-                else Brush.verticalGradient(listOf(Color.White, Color(0xFFEBDCFB)))
+                if (primary) Brush.verticalGradient(listOf(accent.mid, accent.deepest))
+                else Brush.verticalGradient(listOf(Color.White, accent.lightest))
             )
             .drawBehind {
-                if (fill > 0f) drawRect(DoneFill, size = Size(size.width * fill, size.height))
+                if (fill > 0f) drawRect(doneFill, size = Size(size.width * fill, size.height))
             }
-            .border(1.5.dp, if (primary) lerp(Color(0xFFFFB0CA), Color(0xFFA8F0C6), fill) else Color(0xFFCD9CFF), shape)
+            .border(
+                1.5.dp,
+                if (primary) lerp(accent.light, accent.mid, fill)
+                else if (accent.isLight) accent.hairline
+                else accent.mid,
+                shape,
+            )
             .clickable(enabled = !done, interactionSource = interaction, indication = null, onClick = onClick),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val tint = if (primary) Color.White else Forest
+        val tint = if (primary || done) accent.onAccent else if (accent.isLight) accent.ink else Ink
         if (done) {
             Icon(Icons.Rounded.Check, contentDescription = null, tint = tint,
                 modifier = Modifier.size(18.dp).graphicsLayer { scaleX = checkScale; scaleY = checkScale })
@@ -633,6 +654,3 @@ private fun FocusAction(
             letterSpacing = .4.sp, fontWeight = FontWeight.Black, maxLines = 1)
     }
 }
-
-private val DoneBase = Color(0xFF0E7F48)
-private val DoneFill = Brush.verticalGradient(listOf(Color(0xFF5FE39A), Color(0xFF14B866)))

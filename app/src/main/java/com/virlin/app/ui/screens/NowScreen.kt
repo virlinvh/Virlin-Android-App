@@ -169,7 +169,11 @@ fun NowScreen(navController: NavController, nowViewModel: NowViewModel = viewMod
             ExternalWorkDetailSheet(item, externalNow, nowViewModel, onDismiss = { openExternal = null })
         } ?: run { openExternal = null }
     }
-    val readyStreams = streams.filter { it.state == StreamState.READY && it.id in readyFocusIds }
+    // Cap cards on the scrolling Now column — hundreds of ready leaves after JSON import
+    // must not all compose at once. Full list remains on Projects / Streams.
+    val readyStreamsAll = streams.filter { it.state == StreamState.READY && it.id in readyFocusIds }
+    val readyStreams = readyStreamsAll.take(WHEN_FREE_NOW_LIMIT)
+    val readyStreamsOverflow = (readyStreamsAll.size - readyStreams.size).coerceAtLeast(0)
 
     // Notification routing (navigation only): body tap → WorkStream Detail; CHECK → the
     // existing "What happened?" chooser for that stream. Consumed once.
@@ -422,6 +426,18 @@ fun NowScreen(navController: NavController, nowViewModel: NowViewModel = viewMod
                     navController.navigate(com.virlin.app.ui.hierarchy.workStreamDetailAt(task?.workStreamId ?: id, path))
                 }
             )
+            if (readyStreamsOverflow > 0) {
+                Text(
+                    "+$readyStreamsOverflow more ready in Projects",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CharcoalMuted,
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .clickable { navController.navigateRoot("streams") }
+                        .testTag("when_free_overflow")
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(88.dp))   // clearance for the floating Orb; the bar itself is handled by Scaffold insets
@@ -742,6 +758,9 @@ fun ReadyRecommendationCard(stream: WorkStream, onFocus: (String) -> Unit = {}) 
         }
     }
 }
+
+/** How many ready cards Now composes — full catalog stays on Streams/Projects. */
+private const val WHEN_FREE_NOW_LIMIT = 12
 
 const val FocusContextTag = "focus_context"
 const val FocusLeaveTag = "focus_leave"

@@ -8,11 +8,13 @@ import com.virlin.app.domain.action.ActionResult
 import com.virlin.app.domain.action.VirlinActions
 import com.virlin.app.domain.repository.WorkStreamRepository
 import com.virlin.app.domain.time.VirlinClock
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -32,31 +34,30 @@ class NowViewModel(
     private val clock: VirlinClock = VirlinGraph.clock,
     repository: WorkStreamRepository = VirlinGraph.repository
 ) : ViewModel(), AttentionIntents {
-    /** Refresh history on execution changes; periodic refresh covers startup and independent writes.
-     * No persisted counters or writes are introduced. Collection stops when Now is not observed. */
+    /**
+     * Day totals refresh on execution changes and a slow ticker — never every second.
+     * Scanning all focus sessions / external intervals on the 1 Hz path froze Now after bulk import.
+     */
     val daySummary: StateFlow<NowDaySummaryValues> = kotlinx.coroutines.flow.flow {
         while (true) {
             emit(Unit)
-            kotlinx.coroutines.delay(15_000)
+            kotlinx.coroutines.delay(5_000)
         }
     }.combine(combine(repository.streams, repository.tasks) { streams, tasks -> streams to tasks }) { _, state -> state }
         .map { state ->
-            try { Triple(state, repository.allFocusSessions(), repository.externalRunIntervals()) }
-            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (_: Exception) { null }
-        }.combine(kotlinx.coroutines.flow.flow {
-            while (true) { emit(clock.now()); kotlinx.coroutines.delay(1_000) }
-        }) { data, now ->
-            if (data == null) NowDaySummaryValues(timeSaved = "Unavailable") else {
+            try {
+                val now = clock.now()
+                val sessions = repository.allFocusSessions()
+                val intervals = repository.externalRunIntervals()
                 val zone = java.time.ZoneId.systemDefault()
-                val live = data.first.first.mapNotNull { stream ->
+                val live = state.first.mapNotNull { stream ->
                     stream.processingStartedAt?.takeIf {
                         stream.state == com.virlin.app.domain.model.WorkStreamState.PROCESSING && !stream.externalTrackingPaused
                     }?.let {
                         com.virlin.app.domain.model.ExternalRunInterval(stream.id, stream.activeTaskId, it,
                             minOf(now, stream.checkAt ?: now))
                     }
-                } + data.first.second.mapNotNull { task ->
+                } + state.second.mapNotNull { task ->
                     val execution = task.execution ?: return@mapNotNull null
                     execution.processingStartedAt?.takeIf {
                         execution.state == com.virlin.app.domain.model.WorkStreamState.PROCESSING &&
@@ -66,16 +67,21 @@ class NowViewModel(
                             minOf(now, execution.checkAt ?: now))
                     }
                 }
-                val totals = com.virlin.app.domain.model.DailyExecution.calculate(data.third + live, data.second, now, zone)
+                val totals = com.virlin.app.domain.model.DailyExecution.calculate(intervals + live, sessions, now, zone)
                 NowDaySummaryValues(
                     timeFocused = com.virlin.app.domain.model.DailyFocus.label(
-                        com.virlin.app.domain.model.DailyFocus.seconds(data.second, now, zone)),
+                        com.virlin.app.domain.model.DailyFocus.seconds(sessions, now, zone)),
                     timeSaved = com.virlin.app.domain.model.DailyFocus.label(totals.freedSeconds),
                     timeExternal = com.virlin.app.domain.model.DailyFocus.label(totals.externalSeconds),
                     savedUnit = "Time freed"
                 )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                NowDaySummaryValues(timeSaved = "Unavailable")
             }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(0), NowDaySummaryValues(timeSaved = "Loading"))
+        }.flowOn(Dispatchers.IO)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0), NowDaySummaryValues(timeSaved = "Loading"))
 
     private val executionRepository = com.virlin.app.domain.repository.ExecutionViewRepository(repository, viewModelScope)
     val timersRunning: StateFlow<Boolean> = combine(repository.streams, repository.tasks) { streams, tasks ->
@@ -133,12 +139,33 @@ class NowViewModel(
     val projects: StateFlow<List<com.virlin.app.domain.model.Project>> = executionRepository.projects
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), executionRepository.projects.value)
     val ownerStreams: StateFlow<List<com.virlin.app.domain.model.WorkStream>> = repository.streams
-    val readyFocusedLabels: StateFlow<Map<String, String>> = combine(repository.streams, repository.tasks) { streams, tasks ->
-        val sessions = repository.allFocusSessions()
-        (streams.map { it.id } + tasks.map { it.id }).associateWith {
-            WhenFreePresentation.focusedLabel(it, tasks, sessions, clock.now())
+
+    /** Only human, executable leaves belong in the focus recommendation list. */
+    val readyFocusIds: StateFlow<Set<String>> = combine(repository.streams, repository.tasks, repository.projects) { streams, tasks, projects ->
+        val parents = tasks.mapNotNull { it.parentTaskId }.toSet()
+        val streamsById = streams.associateBy { it.id }
+        val tasksById = tasks.associateBy { it.id }
+        com.virlin.app.domain.model.executionItems(streams, tasks).mapNotNull { item ->
+            if (item.state != com.virlin.app.domain.model.WorkStreamState.READY || item.id in parents) return@mapNotNull null
+            val task = tasksById[item.id]
+            if (task != null && task.status.isTerminal) return@mapNotNull null
+            val modeTarget = task?.workStreamId?.let { streamsById[it] }?.copy(activeTaskId = task.id) ?: item
+            if (com.virlin.app.domain.model.ExecutionModeResolver.resolveCurrent(modeTarget, projects, tasks) !=
+                com.virlin.app.domain.model.EffectiveExecutionMode.HUMAN) return@mapNotNull null
+            item.id
+        }.toSet()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    /** Labels only for ready-to-focus ids — never for every stream/task in a bulk import. */
+    val readyFocusedLabels: StateFlow<Map<String, String>> = readyFocusIds.combine(repository.tasks) { ids, tasks ->
+        if (ids.isEmpty()) emptyMap()
+        else {
+            val sessions = try { repository.allFocusSessions() } catch (_: Exception) { emptyList() }
+            val now = clock.now()
+            ids.associateWith { WhenFreePresentation.focusedLabel(it, tasks, sessions, now) }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    }.flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     /** When each Needs You stream started waiting (domain timestamp) — drives the live timer and ordering. */
     val waitingSince: StateFlow<Map<String, java.time.Instant>> = executionRepository.streams
@@ -240,19 +267,6 @@ class NowViewModel(
 
     val taskItems: StateFlow<List<com.virlin.app.domain.model.Task>> = executionRepository.tasks
 
-    /** Only human, executable leaves belong in the focus recommendation list. */
-    val readyFocusIds: StateFlow<Set<String>> = combine(repository.streams, repository.tasks, repository.projects) { streams, tasks, projects ->
-        val parents = tasks.mapNotNull { it.parentTaskId }.toSet()
-        com.virlin.app.domain.model.executionItems(streams, tasks).filter { item ->
-            val task = tasks.firstOrNull { it.id == item.id }
-            item.state == com.virlin.app.domain.model.WorkStreamState.READY &&
-                item.id !in parents &&
-                (task == null || !task.status.isTerminal) &&
-                com.virlin.app.domain.model.ExecutionModeResolver.resolveCurrent(
-                    task?.workStreamId?.let { owner -> streams.firstOrNull { it.id == owner } }?.copy(activeTaskId = task.id) ?: item,
-                    projects, tasks) == com.virlin.app.domain.model.EffectiveExecutionMode.HUMAN
-        }.map { it.id }.toSet()
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
     override val chooser: StateFlow<Chooser?> get() = intents.chooser
     val feedback: StateFlow<String?> get() = intents.feedback
     val pendingWorkStreamCompletion: StateFlow<String?> get() = intents.pendingWorkStreamCompletion

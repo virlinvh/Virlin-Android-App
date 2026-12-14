@@ -3,17 +3,12 @@ package com.virlin.app.ui.navigation
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.navigation.NavBackStackEntry
 
 /**
- * Switching between the four bottom-bar tabs is a short fade-through instead of the 700 ms
- * library cross-fade, so two full screens are never drawn on top of each other for long.
- * Every other navigation keeps its existing transition.
+ * Root-tab switches use no NavHost cross-fade. The dock bubble is the intentional motion;
+ * fading both heavy screens (Now / Projects / …) at once stalled frames and made the dock
+ * feel late. Non-root navigation keeps its existing transitions.
  */
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.isRootTabSwitch(): Boolean {
     val from = initialState.destination.route
@@ -22,7 +17,7 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.isRootTabSwitch():
 }
 
 internal fun AnimatedContentTransitionScope<NavBackStackEntry>.rootTabEnter(): EnterTransition? =
-    if (isRootTabSwitch()) fadeIn(tween(200, delayMillis = 60, easing = LinearOutSlowInEasing)) else null
+    if (isRootTabSwitch()) EnterTransition.None else null
 
 internal fun AnimatedContentTransitionScope<NavBackStackEntry>.rootTabExit(): ExitTransition? =
-    if (isRootTabSwitch()) fadeOut(tween(110, easing = FastOutLinearInEasing)) else null
+    if (isRootTabSwitch()) ExitTransition.None else null

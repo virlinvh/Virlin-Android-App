@@ -54,7 +54,8 @@ fun NowDaySummary(
             val date = today.format(DateTimeFormatter.ofPattern(if (compact) "EEE, d MMM" else "EEE, d MMM yyyy", Locale.getDefault()))
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.width(5.dp).fillMaxHeight().background(Brush.verticalGradient(listOf(Color(0xFFFF788E), Color(0xFFF73772))), RoundedCornerShape(50)))
+                    val accent = com.virlin.app.ui.theme.LocalNowAccent.current
+                    Box(Modifier.width(5.dp).fillMaxHeight().background(Brush.verticalGradient(listOf(accent.mid, accent.deepest)), RoundedCornerShape(50)))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -66,16 +67,17 @@ fun NowDaySummary(
                             Image(greetingWave, null, Modifier.size(if (compact) 30.dp else 34.dp))
                         }
                         Text("Small steps. Big progress.", fontFamily = NowApprovedFont, fontSize = if (compact) 12.sp else 13.sp,
-                            fontWeight = FontWeight.Bold, color = Color(0xFF71418E), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            fontWeight = FontWeight.Bold, color = accent.mutedInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Spacer(Modifier.width(8.dp))
+                val accent = com.virlin.app.ui.theme.LocalNowAccent.current
                 val shape = RoundedCornerShape(50)
-                // Darker teal lip under the pill gives the raised edge of the reference.
-                Row(Modifier.shadow(3.dp, shape, spotColor = Color(0xFF21DCCB), ambientColor = Color(0xFF21DCCB))
-                    .background(Color(0xFF2FE0C8), shape).padding(bottom = 3.dp)
-                    .background(Brush.verticalGradient(listOf(Color(0xFFE6FFF6), Color(0xFFC0FAED))), shape)
-                    .border(1.dp, Color(0xFFA6F0E1), shape).testTag(NowDatePillTag)
+                // Soft lip under the pill using the derived accent (not Needs You tokens).
+                Row(Modifier.shadow(if (accent.isLight) 8.dp else 3.dp, shape, spotColor = accent.shadowSpot, ambientColor = accent.shadowAmbient)
+                    .background(if (accent.isLight) accent.hairline else accent.mid, shape).padding(bottom = 3.dp)
+                    .background(Brush.verticalGradient(listOf(accent.lightest, accent.light)), shape)
+                    .border(1.dp, if (accent.isLight) accent.hairline else accent.mid, shape).testTag(NowDatePillTag)
                     .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 9.dp else 11.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.CalendarToday, null, tint = NowApprovedInk, modifier = Modifier.size(if (compact) 15.dp else 17.dp))
@@ -84,7 +86,7 @@ fun NowDaySummary(
                         color = NowApprovedInk, maxLines = 1, softWrap = false)
                 }
                 if (onPauseAll != null) MasterTimerButton(timersRunning, pausingTimers, onPauseAll,
-                    runningGradient = listOf(Color(0xFFFFC46A), Color(0xFFF2922A)), runningFrame = Color(0xFFC07A2C),
+                    runningGradient = listOf(accent.mid, accent.deepest), runningFrame = accent.deepest,
                     glyphScale = if (compact) 1.4f else 1.65f)
             }
         }

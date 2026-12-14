@@ -89,7 +89,7 @@ class ApprovedNowDesignTest {
         compose.onRoot().captureRoboImage("build/outputs/approved-now-320-large-text.png")
     }
 
-    @Test fun dockKeepsAllExistingDestinationsAndBadgeSemantics() {
+    @Test fun dockKeepsAllExistingDestinationsWithoutInboxBadge() {
         render(360.dp)
         compose.onNodeWithTag("bottom_nav_streams").performClick()
         compose.mainClock.advanceTimeBy(1000)
@@ -97,25 +97,24 @@ class ApprovedNowDesignTest {
         compose.onNodeWithTag("bottom_nav_pulse").performClick()
         compose.mainClock.advanceTimeBy(1000)
         assertEquals("pulse", destination)
-        compose.onNodeWithContentDescription("Apps, 14 in inbox").performClick()
+        compose.onNodeWithContentDescription("Apps").performClick()
         compose.mainClock.advanceTimeBy(1000)
         assertEquals("apps", destination)
+        compose.onNodeWithTag(com.virlin.app.ui.navigation.InboxBadgeTag).assertDoesNotExist()
         compose.onNodeWithTag("bottom_nav_now").performClick()
         compose.mainClock.advanceTimeBy(1000)
         assertEquals("now", destination)
     }
 
-    @Test fun tappedTabHighlightsAtOnceAndNavigatesAfterTheBubbleArrives() {
+    @Test fun tappedTabHighlightsAndNavigatesImmediately() {
         render(412.dp)
         compose.onNodeWithTag("bottom_nav_streams").performClick()
         compose.mainClock.advanceTimeBy(48)
         compose.onNodeWithTag("bottom_nav_streams").assertIsSelected()
-        assertEquals("now", destination)
-        compose.mainClock.advanceTimeBy(600)
         assertEquals("streams", destination)
     }
 
-    @Test fun rapidTapsOnlyNavigateToTheLastTab() {
+    @Test fun rapidTapsNavigateToEachTabInOrder() {
         val visited = mutableListOf<String>()
         compose.mainClock.autoAdvance = false
         compose.setContent {
@@ -126,8 +125,8 @@ class ApprovedNowDesignTest {
         compose.onNodeWithTag("bottom_nav_streams").performClick()
         compose.mainClock.advanceTimeBy(80)
         compose.onNodeWithTag("bottom_nav_pulse").performClick()
-        compose.mainClock.advanceTimeBy(1000)
-        assertEquals(listOf("pulse"), visited)
+        compose.mainClock.advanceTimeBy(48)
+        assertEquals(listOf("streams", "pulse"), visited)
         compose.onNodeWithTag("bottom_nav_pulse").assertIsSelected()
     }
 
