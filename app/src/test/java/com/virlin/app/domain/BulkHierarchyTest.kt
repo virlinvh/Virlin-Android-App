@@ -76,8 +76,10 @@ class BulkHierarchyTest {
 
     @Test fun destinationSpecificPromptsAndPreview() {
         assertTrue(BulkHierarchy.prompt("projects").contains("Top-level items become new projects"))
+        assertTrue(BulkHierarchy.prompt("workstreams").contains("create the full tree under this project"))
         assertTrue(BulkHierarchy.prompt("tasks").contains("Top-level items become tasks"))
         assertTrue(BulkHierarchy.prompt("subtasks").contains("Do not repeat the existing parent"))
+        assertTrue(BulkHierarchy.prompt("workstreams").contains("\"children\""))
         assertEquals(listOf("Project: A", "    Workstream: B", "        Task: C"),
             BulkNode("A", listOf(BulkNode("B", listOf(BulkNode("C"))))).preview(rootType = "projects"))
     }
@@ -87,7 +89,9 @@ class BulkHierarchyTest {
         assertTrue(prompt.contains("acceptance criteria, capability lists"))
         assertTrue(prompt.contains("Never convert prose into tasks"))
         assertTrue(prompt.contains("A heading with only descriptive content is a leaf"))
+        assertTrue(prompt.contains("put those children under that item's \"children\" array"))
         assertFalse(prompt.contains("Extract all explicitly described"))
+        assertFalse(prompt.contains("Do not include \"children\""))
     }
     private val json = """{"version":2,"items":[{"name":"Phase","children":[{"name":"Build","children":[{"name":"Save"},{"name":"Open"}]},{"name":"Test"}]},{"name":"Release"}]}"""
     @Test fun createsOrderedOwnedHierarchy() = runTest {

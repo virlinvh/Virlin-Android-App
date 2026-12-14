@@ -193,13 +193,26 @@ fun ProjectDetailScreen(projectId: String?, navController: NavController, vm: Hi
         deletingBranch != null || deletingProject || controlStreamId != null ||
         taskMenu != null || confirmStandaloneClose != null) HideProjectOrb()
     val context = androidx.compose.ui.platform.LocalContext.current
-    val sessionKey = remember(streams, s.tasks) { streams.map { it.id to it.updatedAt } + s.tasks.map { it.id to it.updatedAt } }
+    val projectTasksForProgress = remember(s.tasks, streams, project.id) {
+        val streamIds = streams.map { it.id }.toHashSet()
+        s.tasks.filter { task ->
+            task.workStreamId in streamIds || (task.workStreamId == null && task.projectId == project.id)
+        }
+    }
+    val sessionKey = remember(streams, projectTasksForProgress) {
+        streams.map { it.id to it.updatedAt } + projectTasksForProgress.map { it.id to it.updatedAt }
+    }
     var focusSessions by remember { mutableStateOf<List<FocusSession>>(emptyList()) }
     LaunchedEffect(sessionKey) { focusSessions = vm.allFocusSessions() }
-    val timingNow = rememberTimingNow(s.tasks.any { it.execution?.state == WorkStreamState.FOCUS || it.execution?.processingStartedAt != null } || streams.any {
-        it.state == WorkStreamState.FOCUS || it.processingStartedAt != null || it.state == WorkStreamState.PROCESSING ||
-            it.state == WorkStreamState.SNOOZED
-    })
+    val liveInProject = remember(projectTasksForProgress, streams) {
+        projectTasksForProgress.any {
+            it.execution?.state == WorkStreamState.FOCUS || it.execution?.processingStartedAt != null
+        } || streams.any {
+            it.state == WorkStreamState.FOCUS || it.processingStartedAt != null ||
+                it.state == WorkStreamState.PROCESSING || it.state == WorkStreamState.SNOOZED
+        }
+    }
+    val timingNow = rememberTimingNow(liveInProject)
 
     if (editingIcon && !settingsOpen) {
         com.virlin.app.ui.components.ProjectIconEditorSheet(
@@ -212,89 +225,126 @@ fun ProjectDetailScreen(projectId: String?, navController: NavController, vm: Hi
         )
     }
 
-    val ui = ProjectPageUi(
-        id = project.id,
-        title = project.title,
-        description = project.description.orEmpty(),
-        timersRunning = projectTimersRunning,
-        timerControlBusy = project.id in timerBusy,
-        timerControlMessage = timerMessages[project.id],
-        searchItems = ProjectSearch.index(project.id, s.streams, s.tasks),
-        searchTasks = standaloneRows(project, s.tasks, focusSessions, timingNow) + streams.flatMap { stream ->
-            val mine = s.tasks.filter { it.workStreamId == stream.id }
-            val byId = s.tasks.associateBy { it.id }
-            val timing = ExecutionTiming.workStream(stream, s.tasks, focusSessions, timingNow)
-            val external = ExternalTiming.inclusive(mine, timingNow)
-            mine.map { task ->
-                val children = mine.count { it.parentTaskId == task.id }
-                StreamTaskUi(task.id, task.parentTaskId, task.title, task.order,
-                    completed = task.status.isCompleted, terminal = task.status.isTerminal,
-                    isCurrent = stream.activeTaskId == task.id,
-                    execution = task.executionPreference.asStreamMode(),
-                    effectiveExecution = ExecutionModeResolver.resolveTask(task, byId, stream, project.defaultExecutionMode).asStreamMode(),
-                    inheritedFrom = executionSource(task, byId, stream, project),
-                    childCount = children,
-                    progressPercent = if (children > 0) (ProgressCalculator.ofTask(s.tasks, task.id) as? ProgressResult.Structured)?.let { percentOf(it) } else null,
-                    focusedLabel = timing.inclusiveTaskFocusSeconds[task.id]?.takeIf { it > 0 }?.let(FocusInvestment::formatCompact),
-                    externalLabel = external[task.id]?.takeIf { it > 0 || ExternalTiming.hasTime(task.execution) }?.let(ExecutionTiming::formatClock),
-                    activityState = activityState(taskScope(mine, task.id)))
-            }
-        },
-        icon = { com.virlin.app.ui.components.ProjectIcon(project = project, size = 44.dp, decorative = true) },
-        onEditIcon = { editingIcon = true },
-        workstreams = streams.map { ws ->
-            val progress = ProgressCalculator.ofWorkStream(s.tasks, ws.id)
-            val structured = progress as? ProgressResult.Structured
-            val timing = ExecutionTiming.workStream(ws, s.tasks, focusSessions, timingNow)
-            WorkstreamUi(
-                id = ws.id,
-                title = ws.title,
-                completedTasks = structured?.completedLeaves ?: 0,
-                totalTasks = structured?.totalLeaves ?: 0,
-                // The domain has no "workstream kind"; EXTERNAL execution is the one distinction
-                // the model actually makes, so it is the only one drawn.
-                kind = if (ExecutionModeResolver.resolveWorkStream(ws, s.projects) == EffectiveExecutionMode.EXTERNAL)
-                    WorkstreamKind.ASSISTANT else WorkstreamKind.GENERAL,
-                state = activityState(s.tasks.filter { it.workStreamId == ws.id }).takeIf { it != WorkstreamState.READY } ?: when (ws.state) {
-                    WorkStreamState.FOCUS -> WorkstreamState.HUMAN_FOCUS
-                    WorkStreamState.PROCESSING -> WorkstreamState.EXTERNAL_RUNNING
-                    WorkStreamState.CHECK -> WorkstreamState.NEEDS_ATTENTION
-                    WorkStreamState.READY -> WorkstreamState.READY
-                    WorkStreamState.SNOOZED -> WorkstreamState.WAITING
-                    WorkStreamState.BLOCKED -> WorkstreamState.BLOCKED
-                    WorkStreamState.PAUSED -> WorkstreamState.PAUSED
-                    WorkStreamState.DONE -> WorkstreamState.COMPLETE
-                },
-                stateLabel = listOfNotNull(
-                    activitySummary(s.tasks.filter { it.workStreamId == ws.id }) ?: timing.summary,
-                    ExternalTiming.workStream(ws, s.tasks, timingNow).takeIf { it > 0 }?.let { "${ExecutionTiming.formatClock(it)} external" }
-                ).joinToString(" · "),
-                activeRunCount = s.tasks.count { it.workStreamId == ws.id && !it.status.isTerminal &&
-                    (it.execution?.state == WorkStreamState.FOCUS || it.execution?.processingStartedAt != null) },
-                humanRunCount = s.tasks.count { it.workStreamId == ws.id && !it.status.isTerminal && it.execution?.state == WorkStreamState.FOCUS },
-                externalRunCount = s.tasks.count { it.workStreamId == ws.id && !it.status.isTerminal && it.execution?.processingStartedAt != null },
-                unstructured = structured == null
-            )
-        },
-        standaloneTasks = standaloneRows(project, s.tasks, focusSessions, timingNow)
-            .filter { it.parentId == null && (!it.terminal || it.completed) }.sortedWith(compareBy({ it.order }, { it.id }))
-            .map { row ->
-                val progress = ProgressCalculator.ofTask(s.tasks, row.id) as? ProgressResult.Structured
-                ProjectTaskUi(row.id, row.title, row.completed, row,
-                    leafCount = progress?.total?.toInt() ?: 1,
-                    completedLeafCount = progress?.completed?.toInt() ?: if (row.completed) 1 else 0)
+    val progressByTask = remember(projectTasksForProgress) { ProgressCalculator.forTasks(projectTasksForProgress) }
+    val tasksByStream = remember(projectTasksForProgress) { projectTasksForProgress.groupBy { it.workStreamId } }
+    val childCounts = remember(projectTasksForProgress) {
+        projectTasksForProgress.groupingBy { it.parentTaskId }.eachCount()
+    }
+    val activityByTask = remember(projectTasksForProgress) { activityStates(projectTasksForProgress) }
+
+    // Structural project chrome — no 1 Hz dependency so overview scroll stays smooth.
+    val structuralUi = remember(
+        project, streams, projectTasksForProgress, s.projects, knowledge,
+        progressByTask, tasksByStream, childCounts, activityByTask
+    ) {
+        val byId = projectTasksForProgress.associateBy { it.id }
+        ProjectPageUi(
+            id = project.id,
+            title = project.title,
+            description = project.description.orEmpty(),
+            timersRunning = false,
+            timerControlBusy = false,
+            timerControlMessage = null,
+            searchItems = ProjectSearch.index(project.id, streams, projectTasksForProgress),
+            searchTasks = standaloneRows(project, projectTasksForProgress, emptyList(), java.time.Instant.EPOCH) +
+                streams.flatMap { stream ->
+                val mine = tasksByStream[stream.id].orEmpty()
+                mine.map { task ->
+                    val children = childCounts[task.id] ?: 0
+                    StreamTaskUi(task.id, task.parentTaskId, task.title, task.order,
+                        completed = task.status.isCompleted, terminal = task.status.isTerminal,
+                        isCurrent = stream.activeTaskId == task.id,
+                        execution = task.executionPreference.asStreamMode(),
+                        effectiveExecution = ExecutionModeResolver.resolveTask(task, byId, stream, project.defaultExecutionMode).asStreamMode(),
+                        inheritedFrom = executionSource(task, byId, stream, project),
+                        childCount = children,
+                        progressPercent = if (children > 0) (progressByTask[task.id] as? ProgressResult.Structured)?.let { percentOf(it) } else null,
+                        activityState = activityByTask[task.id] ?: WorkstreamState.READY)
+                }
             },
-        documents = knowledge.map { capture ->
-            ProjectDocumentUi(
-                id = capture.id,
-                title = capture.title?.takeIf { it.isNotBlank() } ?: capture.content.lineSequence().first().take(80),
-                subtitle = capture.type.name.lowercase().replaceFirstChar { it.uppercase() }
+            icon = { com.virlin.app.ui.components.ProjectIcon(project = project, size = 44.dp, decorative = true) },
+            onEditIcon = { editingIcon = true },
+            workstreams = streams.map { ws ->
+                val mine = tasksByStream[ws.id].orEmpty()
+                val progress = ProgressCalculator.ofWorkStream(mine, ws.id)
+                val structured = progress as? ProgressResult.Structured
+                WorkstreamUi(
+                    id = ws.id,
+                    title = ws.title,
+                    completedTasks = structured?.completedLeaves ?: 0,
+                    totalTasks = structured?.totalLeaves ?: 0,
+                    kind = if (ExecutionModeResolver.resolveWorkStream(ws, s.projects) == EffectiveExecutionMode.EXTERNAL)
+                        WorkstreamKind.ASSISTANT else WorkstreamKind.GENERAL,
+                    state = activityState(mine).takeIf { it != WorkstreamState.READY } ?: when (ws.state) {
+                        WorkStreamState.FOCUS -> WorkstreamState.HUMAN_FOCUS
+                        WorkStreamState.PROCESSING -> WorkstreamState.EXTERNAL_RUNNING
+                        WorkStreamState.CHECK -> WorkstreamState.NEEDS_ATTENTION
+                        WorkStreamState.READY -> WorkstreamState.READY
+                        WorkStreamState.SNOOZED -> WorkstreamState.WAITING
+                        WorkStreamState.BLOCKED -> WorkstreamState.BLOCKED
+                        WorkStreamState.PAUSED -> WorkstreamState.PAUSED
+                        WorkStreamState.DONE -> WorkstreamState.COMPLETE
+                    },
+                    stateLabel = activitySummary(mine).orEmpty(),
+                    activeRunCount = mine.count { !it.status.isTerminal &&
+                        (it.execution?.state == WorkStreamState.FOCUS || it.execution?.processingStartedAt != null) },
+                    humanRunCount = mine.count { !it.status.isTerminal && it.execution?.state == WorkStreamState.FOCUS },
+                    externalRunCount = mine.count { !it.status.isTerminal && it.execution?.processingStartedAt != null },
+                    unstructured = structured == null
+                )
+            },
+            standaloneTasks = standaloneRows(project, projectTasksForProgress, emptyList(), java.time.Instant.EPOCH)
+                .filter { it.parentId == null && (!it.terminal || it.completed) }.sortedWith(compareBy({ it.order }, { it.id }))
+                .map { row ->
+                    val progress = progressByTask[row.id] as? ProgressResult.Structured
+                    ProjectTaskUi(row.id, row.title, row.completed, row,
+                        leafCount = progress?.total?.toInt() ?: 1,
+                        completedLeafCount = progress?.completed?.toInt() ?: if (row.completed) 1 else 0)
+                },
+            documents = knowledge.map { capture ->
+                ProjectDocumentUi(
+                    id = capture.id,
+                    title = capture.title?.takeIf { it.isNotBlank() } ?: capture.content.lineSequence().first().take(80),
+                    subtitle = capture.type.name.lowercase().replaceFirstChar { it.uppercase() }
+                )
+            },
+            executionDefaultLabel = if (project.defaultExecutionMode == EffectiveExecutionMode.EXTERNAL) "External" else "Human",
+            externalSeconds = 0L,
+            focusSeconds = 0L
+        )
+    }
+    val ui = remember(
+        structuralUi, focusSessions, timingNow, projectTimersRunning, timerBusy, timerMessages,
+        streams, projectTasksForProgress, tasksByStream, liveInProject
+    ) {
+        if (!liveInProject) structuralUi.copy(
+            timersRunning = projectTimersRunning,
+            timerControlBusy = project.id in timerBusy,
+            timerControlMessage = timerMessages[project.id],
+        ) else {
+            val streamsById = streams.associateBy { it.id }
+            val workstreams = structuralUi.workstreams.map { row ->
+                val domain = streamsById[row.id] ?: return@map row
+                val mine = tasksByStream[row.id].orEmpty()
+                val timing = ExecutionTiming.workStream(domain, projectTasksForProgress, focusSessions, timingNow)
+                row.copy(
+                    stateLabel = listOfNotNull(
+                        activitySummary(mine) ?: timing.summary,
+                        ExternalTiming.workStream(domain, projectTasksForProgress, timingNow).takeIf { it > 0 }
+                            ?.let { "${ExecutionTiming.formatClock(it)} external" }
+                    ).joinToString(" · ")
+                )
+            }
+            structuralUi.copy(
+                timersRunning = projectTimersRunning,
+                timerControlBusy = project.id in timerBusy,
+                timerControlMessage = timerMessages[project.id],
+                workstreams = workstreams,
+                externalSeconds = ExternalTiming.project(project.id, streams, projectTasksForProgress, timingNow),
+                focusSeconds = ExecutionTiming.projectFocusSeconds(project.id, streams, focusSessions, timingNow)
             )
-        },
-        executionDefaultLabel = if (project.defaultExecutionMode == EffectiveExecutionMode.EXTERNAL) "External" else "Human",
-        externalSeconds = ExternalTiming.project(project.id, s.streams, s.tasks, timingNow),
-        focusSeconds = ExecutionTiming.projectFocusSeconds(project.id, s.streams, focusSessions, timingNow)
-    )
+        }
+    }
 
     val reorderScope = rememberCoroutineScope()
     val actions = ProjectPageActions(
@@ -523,38 +573,77 @@ fun WorkStreamDetailScreen(
     var streamControlsOpen by rememberSaveable(stream.id) { mutableStateOf(false) }
     var deletingBranch by remember(stream.id) { mutableStateOf<DeletionTarget?>(null) }
     if (controlsTaskId != null || streamControlsOpen || deletingBranch != null || delegatingTaskId != null) HideProjectOrb()
+    val mine = scopedTasks
+    val sessionKey = remember(mine, stream.id, stream.updatedAt) {
+        listOf(stream.id to stream.updatedAt) + mine.map { it.id to it.updatedAt }
+    }
     var focusSessions by remember { mutableStateOf<List<FocusSession>>(emptyList()) }
-    LaunchedEffect(s.streams, s.tasks) { focusSessions = vm.allFocusSessions() }
-    val timingNow = rememberTimingNow(
-        s.tasks.any { it.execution?.state == WorkStreamState.FOCUS || it.execution?.processingStartedAt != null } || s.streams.any { it.state == WorkStreamState.FOCUS } || stream.processingStartedAt != null || stream.state == WorkStreamState.PROCESSING ||
-            stream.state == WorkStreamState.SNOOZED
-    )
+    LaunchedEffect(sessionKey) { focusSessions = vm.allFocusSessions() }
+    val liveHere = remember(mine, stream) {
+        mine.any { it.execution?.state == WorkStreamState.FOCUS || it.execution?.processingStartedAt != null } ||
+            stream.state == WorkStreamState.FOCUS || stream.processingStartedAt != null ||
+            stream.state == WorkStreamState.PROCESSING || stream.state == WorkStreamState.SNOOZED
+    }
+    val timingNow = rememberTimingNow(liveHere)
     LaunchedEffect(message) {
         if (message != null) { kotlinx.coroutines.delay(3_500); vm.clearKnowledgeMessage() }
     }
 
-    val tasksById = remember(s.tasks) { s.tasks.associateBy { it.id } }
+    val tasksById = remember(mine) { mine.associateBy { it.id } }
     val projectDefault = ExecutionModeResolver.projectDefault(project)
-    val ui = remember(s.tasks, stream, project, focusSessions, timingNow) {
-        val mine = scopedTasks
-        val timing = if (standaloneProject != null) standaloneTiming(standaloneProject, s.tasks, focusSessions, timingNow)
+    val progressByTask = remember(mine) {
+        ProgressCalculator.forTasks(if (standalone) mine.map { it.copy(workStreamId = stream.id) } else mine)
+    }
+    val childCounts = remember(mine) { mine.groupingBy { it.parentTaskId }.eachCount() }
+    val activityByTask = remember(mine) { activityStates(mine) }
+    val structuralTasks = remember(mine, stream, project, projectDefault, progressByTask, childCounts, activityByTask, tasksById, standaloneProject) {
+        if (standaloneProject != null) standaloneRows(standaloneProject, mine, emptyList(), java.time.Instant.EPOCH)
+        else mine.map { task ->
+            val children = childCounts[task.id] ?: 0
+            StreamTaskUi(
+                id = task.id,
+                parentId = task.parentTaskId,
+                title = task.title,
+                order = task.order,
+                completed = task.status.isCompleted,
+                terminal = task.status.isTerminal,
+                isCurrent = stream.activeTaskId == task.id,
+                execution = task.executionPreference.asStreamMode(),
+                effectiveExecution = ExecutionModeResolver
+                    .resolveTask(task, tasksById, stream, projectDefault).asStreamMode(),
+                inheritedFrom = executionSource(task, tasksById, stream, project),
+                childCount = children,
+                progressPercent = if (children == 0) null
+                else (progressByTask[task.id] as? ProgressResult.Structured)?.let { percentOf(it) },
+                activityState = activityByTask[task.id] ?: WorkstreamState.READY
+            )
+        }
+    }
+    val streamPercent = remember(progressByTask, mine, stream.id, standalone) {
+        (ProgressCalculator.ofWorkStream(
+            if (standalone) mine.map { it.copy(workStreamId = stream.id) } else mine, stream.id
+        ) as? ProgressResult.Structured)?.let { percentOf(it) }
+    }
+    val ui = remember(structuralTasks, stream, project, focusSessions, timingNow, streamPercent, projectDefault, standalone, liveHere, mine) {
+        val timing = if (standaloneProject != null) standaloneTiming(standaloneProject, mine, focusSessions, timingNow)
             else ExecutionTiming.workStream(stream, mine, focusSessions, timingNow)
-        val childCounts = mine.groupingBy { it.parentTaskId }.eachCount()
-        val externalTotals = ExternalTiming.inclusive(mine, timingNow)
-        val streamExternal = if (standalone) mine.sumOf { ExternalTiming.seconds(it.execution, timingNow) }
-            else ExternalTiming.workStream(stream, mine, timingNow)
+        val externalTotals = if (liveHere) ExternalTiming.inclusive(mine, timingNow) else emptyMap()
+        val streamExternal = if (!liveHere) null
+        else if (standalone) mine.sumOf { ExternalTiming.seconds(it.execution, timingNow) }
+            .takeIf { it > 0 || mine.any { ExternalTiming.hasTime(it.execution) } }
+        else ExternalTiming.workStream(stream, mine, timingNow)
+            .takeIf { it > 0 || ExternalTiming.hasTime(TaskExecution.of(stream)) || mine.any { ExternalTiming.hasTime(it.execution) } }
         StreamTasksUi(
             projectId = stream.projectId,
             streamId = stream.id,
             streamName = stream.title,
             elapsedSeconds = timing.totalFocusSeconds,
             sectionFocusSeconds = timing.inclusiveTaskFocusSeconds,
-            externalSeconds = streamExternal.takeIf { it > 0 || ExternalTiming.hasTime(TaskExecution.of(stream)) || mine.any { ExternalTiming.hasTime(it.execution) } },
+            externalSeconds = streamExternal,
             sectionExternalSeconds = externalTotals.filter { (id, seconds) -> seconds > 0 || ExternalTiming.hasTime(tasksById[id]?.execution) },
             externalTaskId = stream.activeTaskId,
             projectName = project?.title ?: "No project",
-            streamPercent = (ProgressCalculator.ofWorkStream(if (standalone) mine.map { it.copy(workStreamId = stream.id) } else s.tasks, stream.id)
-                as? ProgressResult.Structured)?.let { percentOf(it) },
+            streamPercent = streamPercent,
             streamExecution = stream.executionPreference.asStreamMode(),
             streamEffectiveExecution =
                 ExecutionModeResolver.resolveWorkStream(stream, projectDefault).asStreamMode(),
@@ -569,32 +658,12 @@ fun WorkStreamDetailScreen(
                 WorkStreamState.PAUSED -> WorkstreamState.PAUSED
                 WorkStreamState.DONE -> WorkstreamState.COMPLETE
             },
-            tasks = if (standaloneProject != null) standaloneRows(standaloneProject, s.tasks, focusSessions, timingNow) else mine.map { task ->
-                val children = childCounts[task.id] ?: 0
-                // Partial parent progress is the app's own rule: executable leaves under it.
-                val progress = if (children == 0) null
-                else (ProgressCalculator.ofTask(s.tasks, task.id) as? ProgressResult.Structured)
-                    ?.let { percentOf(it) }
-                StreamTaskUi(
-                    id = task.id,
-                    parentId = task.parentTaskId,
-                    title = task.title,
-                    order = task.order,
-                    // Only a truly completed task shows a green check; cancelled is not complete.
-                    completed = task.status.isCompleted,
-                    terminal = task.status.isTerminal,
-                    isCurrent = stream.activeTaskId == task.id,
-                    execution = task.executionPreference.asStreamMode(),
-                    effectiveExecution = ExecutionModeResolver
-                        .resolveTask(task, tasksById, stream, projectDefault).asStreamMode(),
-                    inheritedFrom = executionSource(task, tasksById, stream, project),
-                    childCount = children,
-                    progressPercent = progress,
-                    focusedLabel = timing.inclusiveTaskFocusSeconds[task.id]
+            tasks = structuralTasks.map { row ->
+                row.copy(
+                    focusedLabel = timing.inclusiveTaskFocusSeconds[row.id]
                         ?.takeIf { it > 0L }?.let(FocusInvestment::formatCompact),
-                    externalLabel = externalTotals[task.id]?.takeIf { it > 0 || ExternalTiming.hasTime(task.execution) }
+                    externalLabel = externalTotals[row.id]?.takeIf { it > 0 || ExternalTiming.hasTime(tasksById[row.id]?.execution) }
                         ?.let(ExecutionTiming::formatClock),
-                    activityState = activityState(taskScope(mine, task.id))
                 )
             },
             stateSummary = timing.summary,
@@ -1064,8 +1133,15 @@ private fun ProjectExperienceHost(
         knowledgeItems(projectId, entries, streams, projectTasks, links)
     }
     val taskProjection = remember(projectTasks, streams, links, steps) {
+        val streamsById = streams.associateBy { it.id }
+        val stepsByTask = steps.groupBy { it.taskId }
+        val tagIdsByTask = HashMap<String, MutableSet<String>>()
+        for (link in links) {
+            if (link.targetType != com.virlin.app.domain.model.TagTargetType.TASK) continue
+            tagIdsByTask.getOrPut(link.targetId) { LinkedHashSet() }.add(link.tagId)
+        }
         projectTasks.map { task ->
-            val own = steps.filter { it.taskId == task.id }
+            val own = stepsByTask[task.id].orEmpty()
             KnowledgeProjectTask(
                 id = task.id, projectId = projectId, title = task.title,
                 parentId = task.parentTaskId,
@@ -1073,11 +1149,8 @@ private fun ProjectExperienceHost(
                     .replace('_', ' '),
                 updatedAtMillis = task.updatedAt.toEpochMilli(),
                 workstreamId = task.workStreamId,
-                workstreamName = streams.firstOrNull { it.id == task.workStreamId }?.title,
-                tagIds = links.filter {
-                    it.targetType == com.virlin.app.domain.model.TagTargetType.TASK &&
-                        it.targetId == task.id
-                }.map { it.tagId }.toSet(),
+                workstreamName = task.workStreamId?.let { streamsById[it]?.title },
+                tagIds = tagIdsByTask[task.id].orEmpty(),
                 completedSteps = own.count { it.done },
                 totalSteps = own.size
             )
@@ -1223,19 +1296,25 @@ fun ProjectTaskIndexScreen(
     }
     var focusSessions by remember { mutableStateOf<List<FocusSession>>(emptyList()) }
     LaunchedEffect(sessionKey) { focusSessions = vm.allFocusSessions() }
+    val projectTasksScoped = remember(s.tasks, projectStreamsForTiming, project.id) {
+        val streamIds = projectStreamsForTiming.mapTo(HashSet()) { it.id }
+        s.tasks.filter { it.workStreamId in streamIds || (it.workStreamId == null && it.projectId == project.id) }
+    }
     val timingNow = rememberTimingNow(
-        s.tasks.any { it.execution?.state == WorkStreamState.FOCUS || it.execution?.processingStartedAt != null } ||
+        projectTasksScoped.any { it.execution?.state == WorkStreamState.FOCUS || it.execution?.processingStartedAt != null } ||
             projectStreamsForTiming.any { it.state == WorkStreamState.FOCUS || it.processingStartedAt != null ||
                 it.state == WorkStreamState.PROCESSING || it.state == WorkStreamState.SNOOZED }
     )
 
-    val state = remember(s.tasks, s.streams, project.id) {
-        val units = ProjectTaskUnits.of(s.tasks, s.streams, project.id)
-        val projectStreams = s.streams.filter { it.projectId == project.id }
+    val state = remember(projectTasksScoped, projectStreamsForTiming, project.id) {
+        val units = ProjectTaskUnits.of(projectTasksScoped, projectStreamsForTiming, project.id)
+        val projectStreams = projectStreamsForTiming
         val projectStreamIds = projectStreams.map { it.id }.toSet()
-        val activeProjectTasks = s.tasks.filter { it.workStreamId in projectStreamIds && !it.status.isTerminal }
+        val tasksByStream = projectTasksScoped.groupBy { it.workStreamId }
+        val activeProjectTasks = projectTasksScoped.filter { it.workStreamId in projectStreamIds && !it.status.isTerminal }
+        val activityByTask = activityStates(projectTasksScoped)
         val projectActivityStates = projectStreams.map { stream ->
-            activityState(s.tasks.filter { it.workStreamId == stream.id }).takeIf { it != WorkstreamState.READY }
+            activityState(tasksByStream[stream.id].orEmpty()).takeIf { it != WorkstreamState.READY }
                 ?: when (stream.state) {
                     WorkStreamState.FOCUS -> WorkstreamState.HUMAN_FOCUS
                     WorkStreamState.PROCESSING -> WorkstreamState.EXTERNAL_RUNNING
@@ -1247,8 +1326,8 @@ fun ProjectTaskIndexScreen(
                     WorkStreamState.DONE -> WorkstreamState.COMPLETE
                 }
         }
-        val byId = s.tasks.associateBy { it.id }
-        val currentIds = s.streams.filter { it.projectId == project.id }.mapNotNull { it.activeTaskId }.toSet()
+        val byId = projectTasksScoped.associateBy { it.id }
+        val currentIds = projectStreams.mapNotNull { it.activeTaskId }.toSet()
         ProjectTaskIndexState(
             projectId = project.id,
             projectTitle = project.title,
@@ -1285,7 +1364,6 @@ fun ProjectTaskIndexScreen(
                         isEmptyWorkStream = true
                     )
                     is ProjectTaskUnits.Unit.TaskUnit -> {
-                        // Ancestors from the stream root down to the direct parent, by id.
                         val ancestors = generateSequence(unit.task.parentTaskId) { byId[it]?.parentTaskId }
                             .mapNotNull { byId[it] }
                             .toList()
@@ -1302,17 +1380,17 @@ fun ProjectTaskIndexScreen(
                             completed = unit.completed,
                             current = unit.task.id in currentIds,
                             order = index,
-                            activityState = activityState(taskScope(s.tasks, unit.task.id))
+                            activityState = activityByTask[unit.task.id] ?: WorkstreamState.READY
                         )
                     }
                 }
             }
         )
     }
-    val timedState = remember(state, focusSessions, timingNow) {
+    val timedState = remember(state, focusSessions, timingNow, projectStreamsForTiming, projectTasksScoped) {
         state.copy(
-            externalSeconds = ExternalTiming.project(project.id, s.streams, s.tasks, timingNow),
-            focusSeconds = ExecutionTiming.projectFocusSeconds(project.id, s.streams, focusSessions, timingNow),
+            externalSeconds = ExternalTiming.project(project.id, projectStreamsForTiming, projectTasksScoped, timingNow),
+            focusSeconds = ExecutionTiming.projectFocusSeconds(project.id, projectStreamsForTiming, focusSessions, timingNow),
         )
     }
 

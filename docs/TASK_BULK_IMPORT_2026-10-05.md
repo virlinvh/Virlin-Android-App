@@ -1,20 +1,17 @@
 # Task and subtask bulk import
 
-The Add task/subtask popup exposes Single and Bulk. Bulk uses the existing JSON name-list
-schema, bounded parser, preview, info help, and copyable AI prompt. Single keeps its existing
-placement and execution controls. Bulk clearly appends at the end with inherited execution;
-it does not pretend to honor Single-mode placement settings.
+The Add task/subtask popup exposes Single and Bulk. Bulk accepts indented outlines or
+version-2 nested JSON (`name` + optional `children`), bounded by `BulkHierarchy` (500 items,
+six levels, 250k characters). Preview and a destination-specific copyable AI prompt
+(`BulkHierarchy.prompt("tasks"|"subtasks")`) ship with the info help. Single keeps its
+placement and execution controls. Bulk appends at the end with inherited execution.
 
-Destinations are explicit: real workstream ID for stream roots, project ID for standalone roots,
-and real parent task ID for children of any task/subtask. No virtual standalone stream ID is saved.
-The domain derives child ownership from the real parent and applies existing closed/active-parent
-rules. It creates every item through writer-scoped canonical task creation in one transaction;
-any refusal or write failure rolls back the entire batch. JSON cannot choose IDs or destinations.
+Destinations are explicit: workstream ID for stream roots, project ID for standalone roots,
+and parent task ID for children of any task/subtask. The domain creates every node through
+writer-scoped canonical task creation in one transaction; any refusal or write failure rolls
+back the entire batch. JSON cannot choose IDs or destinations.
 
-Mind-map container creation uses this same dialog for new tasks. Selected task/subtask Add palettes
-offer New subtask (Single or Bulk) in addition to their unchanged eight content choices.
-All saved tasks appear in live task lists and map projections without separate synchronization.
-
-Tests cover workstream roots, standalone roots, children, grandchildren, invalid parent refusal,
-and an injected failure on the second task write proving no partial task batch remains.
-Nested JSON is still unsupported; a batch creates immediate siblings beneath its selected base.
+Nested trees are supported: one paste or JSON file under a workstream or task can create tasks
+and their descendant subtasks together. **Choose JSON file** uses SAF so large outlines bypass
+clipboard limits (still bounded by `BulkHierarchy` character/node caps). Mind-map container
+creation uses this same dialog for new tasks.

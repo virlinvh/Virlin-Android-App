@@ -3,8 +3,6 @@ package com.virlin.app.ui.hierarchy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,7 +27,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import com.virlin.app.domain.VirlinGraph
 import com.virlin.app.domain.action.*
+import com.virlin.app.ui.theme.LocalNowAccent
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** V1: project directory -> projects; selected project -> workstreams. */
 @Composable
@@ -39,11 +40,15 @@ internal fun BulkCreationDialog(title: String, placeholder: String, projectId: S
     onBusyChanged: (Boolean) -> Unit = {}) {
     HideProjectOrb()
     var bulk by rememberSaveable { mutableStateOf(startBulk) }
-    var input by rememberSaveable { mutableStateOf("") }
+    // Never rememberSaveable large JSON — SavedState / TextField of 100k+ chars freezes the UI.
+    var sourceText by remember { mutableStateOf("") }
+    var pasteDraft by remember { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
+    var loadedFileName by rememberSaveable { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<List<String>?>(null) }
     var help by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var parsing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
@@ -54,16 +59,41 @@ internal fun BulkCreationDialog(title: String, placeholder: String, projectId: S
     } else if (projectId == null) "projects" else "workstreams"
     // Projects: the second mode imports a .virlin project file instead of bulk names.
     val projectImport = projectId == null && taskDestination == null && !embedded
-    val formatExample = """{"version":2,"items":[{"name":"PHASE 0 Architecture & Baseline"},{"name":"PHASE 1 Application Shell"}]}"""
-    val aiPrompt = PhaseImportPrompt.text
-    val accent = if (projectId == null) Color(0xFF007B58)
-        else palette?.let { Color(it.secondary) } ?: Color(0xFF8B671C)
-    val wash = if (projectId == null) Color(0xFFDFF4EB)
-        else palette?.let { lerp(Color.White, Color(it.main), .14f) } ?: Color(0xFFFAEDCD)
+    // Nested version-2 trees: one paste can create workstreams → tasks → subtasks (and deeper).
+    val formatExample = BulkHierarchy.example
+    val aiPrompt = remember(itemType) { BulkHierarchy.prompt(itemType) }
+    val largeSource = sourceText.length > BulkHierarchy.PASTE_EDITOR_SOFT_LIMIT
+    fun clearBulkSource() {
+        sourceText = ""; pasteDraft = ""; loadedFileName = null; preview = null
+    }
+    fun runPreview(raw: String) {
+        if (raw.isBlank() || parsing || busy) return
+        scope.launch {
+            parsing = true; error = null; onBusyChanged(true)
+            val result = withContext(Dispatchers.Default) {
+                runCatching { BulkHierarchy.previewLines(raw, itemType) }
+            }
+            result.onSuccess { preview = it; sourceText = raw }
+                .onFailure { error = it.message ?: "Invalid JSON."; preview = null }
+            parsing = false; onBusyChanged(false)
+        }
+    }
+    // Top-level Add Project only: app theme accent. Inside a project, keep that project's palette.
+    val theme = LocalNowAccent.current
+    val accent = if (projectId == null) theme.ink
+        else palette?.let { it.chrome() } ?: Color(0xFF8B671C)
+    val wash = if (projectId == null) theme.lightest
+        else palette?.let {
+            if (it.isLight) Color(it.tertiary) else lerp(Color.White, Color(it.main), .14f)
+        } ?: Color(0xFFFAEDCD)
     // Use the configured main color for filled actions, with contrast-safe text.
     // Secondary ink and a main-color wash keep the smaller controls readable.
-    val actionColor = if (projectId != null && palette != null) Color(palette.main) else accent
-    val actionInk = readableOn(actionColor)
+    val actionColor = when {
+        projectId == null -> theme.deepest
+        palette != null -> palette.chrome()
+        else -> accent
+    }
+    val actionInk = if (projectId == null) theme.onAccent else readableOn(actionColor)
     val ink = palette?.let { Color(it.text) } ?: Color(0xFF263247)
     val muted = palette?.let { Color(it.muted) } ?: Color(0xFF647089)
     val line = Color(0xFFE0E4EB)
@@ -98,7 +128,12 @@ internal fun BulkCreationDialog(title: String, placeholder: String, projectId: S
                     Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFFF5F6F9), border = BorderStroke(1.dp, line)) {
                         Row(Modifier.fillMaxWidth().padding(2.dp)) {
                             (if (projectImport) listOf(false to "New", true to "Import") else listOf(false to "Single", true to "Bulk")).forEach { (mode, label) ->
-                                Surface(onClick = { if (!busy) { bulk = mode; preview = null; error = null } },
+                                Surface(onClick = {
+                                    if (!busy && !parsing) {
+                                        bulk = mode; preview = null; error = null
+                                        if (!mode) clearBulkSource()
+                                    }
+                                },
                                     modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp),
                                     color = if (bulk == mode) wash else Color.Transparent) {
                                     Box(Modifier.heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
@@ -122,32 +157,80 @@ internal fun BulkCreationDialog(title: String, placeholder: String, projectId: S
                             textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp), modifier = Modifier.fillMaxWidth())
                     }
                     else if (preview == null) {
-                        Text("Paste JSON", fontSize = 12.sp, color = muted)
-                        OutlinedTextField(input, { input = it; error = null }, modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp),
-                            placeholder = { Text(formatExample, fontSize = 12.sp, color = muted) },
-                            shape = RoundedCornerShape(12.dp), colors = fieldColors,
-                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, fontFamily = FontFamily.Monospace), minLines = 4,
-                            trailingIcon = { IconButton(onClick = { help = true },
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Import hierarchy", Modifier.weight(1f), fontSize = 12.sp, color = muted)
+                            IconButton(onClick = { help = true }, enabled = !busy && !parsing,
                                 modifier = Modifier.semantics { contentDescription = "Import format and AI prompt" }) {
-                                    Icon(Icons.Outlined.Info, null, tint = muted, modifier = Modifier.size(20.dp))
-                                } }, enabled = !busy)
-                        Text("Up to ${BulkHierarchy.MAX_ITEMS} total items including children. Preview before adding.", fontSize = 12.sp, color = muted)
-                    } else {
-                        // Lazy content can finish disposing after Edit input clears preview.
-                        // Capture this composition's list instead of reading nullable state later.
-                        val previewItems = preview.orEmpty()
-                        Text("Preview", fontSize = 15.sp, color = ink)
-                        Text("${preview!!.size} new items · hierarchy shown below", fontSize = 12.sp, color = muted)
-                        Surface(shape = RoundedCornerShape(12.dp), color = Color.White, border = BorderStroke(1.dp, line)) {
-                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 240.dp)) {
-                            itemsIndexed(previewItems) { index, item ->
-                                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("${index + 1}.", fontSize = 12.sp, color = muted)
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(item, Modifier.weight(1f), fontSize = 14.sp, color = ink)
-                                }
+                                Icon(Icons.Outlined.Info, null, tint = muted, modifier = Modifier.size(20.dp))
                             }
                         }
+                        BulkJsonFileChooser(
+                            accent = accent, wash = wash, ink = ink, muted = muted,
+                            enabled = !busy && !parsing, loadedName = loadedFileName,
+                            onLoaded = { loaded ->
+                                loadedFileName = loaded.displayName
+                                pasteDraft = ""
+                                runPreview(loaded.text)
+                            },
+                            onError = { error = it; preview = null },
+                        )
+                        Text("or paste a smaller JSON snippet", fontSize = 12.sp, color = muted)
+                        if (largeSource && loadedFileName != null) {
+                            Text(
+                                "Large file kept in memory for import (${sourceText.length} chars). Paste editor stays clear so the UI stays smooth.",
+                                fontSize = 12.sp, color = muted,
+                            )
+                        }
+                        OutlinedTextField(
+                            pasteDraft,
+                            {
+                                pasteDraft = it
+                                sourceText = it
+                                loadedFileName = null
+                                error = null
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).testTag("bulk_json_paste"),
+                            placeholder = { Text(formatExample, fontSize = 12.sp, color = muted) },
+                            shape = RoundedCornerShape(12.dp), colors = fieldColors,
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, fontFamily = FontFamily.Monospace),
+                            minLines = 4, enabled = !busy && !parsing,
+                        )
+                        Text("Up to ${BulkHierarchy.MAX_ITEMS} items · prefer Choose JSON file for large trees.", fontSize = 12.sp, color = muted)
+                        if (parsing) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(Modifier.size(16.dp), color = accent, strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Building preview…", fontSize = 12.sp, color = muted)
+                            }
+                        }
+                    } else {
+                        // Capture this composition's list; never nest LazyColumn inside the form's verticalScroll.
+                        val previewItems = preview.orEmpty()
+                        Text("Preview", fontSize = 15.sp, color = ink)
+                        Text(
+                            buildString {
+                                append("${previewItems.size} new items · hierarchy shown below")
+                                loadedFileName?.let { append(" · from $it") }
+                            },
+                            fontSize = 12.sp, color = muted,
+                        )
+                        Surface(shape = RoundedCornerShape(12.dp), color = Color.White, border = BorderStroke(1.dp, line)) {
+                            Column(
+                                Modifier.fillMaxWidth().heightIn(max = 240.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .testTag("bulk_preview_list"),
+                            ) {
+                                previewItems.forEachIndexed { index, item ->
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text("${index + 1}.", fontSize = 12.sp, color = muted)
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(item, Modifier.weight(1f), fontSize = 14.sp, color = ink)
+                                    }
+                                }
+                            }
                         }
                         Text(if (taskDestination != null) "Appends at end · Execution: ${taskDestination.executionPreference.name.lowercase()}\nExisting items stay unchanged."
                             else "Creates new items only. Existing items stay unchanged.", fontSize = 12.sp, color = muted)
@@ -157,25 +240,42 @@ internal fun BulkCreationDialog(title: String, placeholder: String, projectId: S
                     HorizontalDivider(color = line)
                     Row(Modifier.fillMaxWidth().testTag("bulk_creation_actions"),
                         horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(enabled = !busy, onClick = { if (preview != null) preview = null else onDismiss() }) { Text(if (preview != null) "Edit input" else "Cancel") }
+                        TextButton(enabled = !busy && !parsing, onClick = {
+                            if (preview != null) preview = null else onDismiss()
+                        }) { Text(if (preview != null) "Edit input" else "Cancel") }
                         Button(shape = if (embedded) RoundedCornerShape(50) else RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = actionColor, contentColor = actionInk),
-                            enabled = !busy && (if (bulk) input.isNotBlank() else name.isNotBlank()), onClick = {
+                            enabled = !busy && !parsing && (if (bulk) sourceText.isNotBlank() || pasteDraft.isNotBlank() else name.isNotBlank()),
+                            onClick = {
                             if (!bulk) { onSingle(name.trim()); onDismiss() }
                             else if (preview == null) {
-                                try { preview = BulkHierarchy.parse(input).flatMap { it.preview(rootType = itemType) }
-                                } catch (e: Exception) { error = e.message ?: "Invalid JSON." }
+                                val raw = sourceText.ifBlank { pasteDraft }
+                                runPreview(raw)
                             } else scope.launch {
                                 busy = true; onBusyChanged(true); error = null
-                                when (val result = if (taskDestination != null) VirlinGraph.actions.bulkCreateTasks(input, taskDestination)
-                                    else VirlinGraph.actions.bulkCreateNames(input, projectId)) {
+                                val payload = sourceText
+                                val result = withContext(Dispatchers.IO) {
+                                    if (taskDestination != null) VirlinGraph.actions.bulkCreateTasks(payload, taskDestination)
+                                    else VirlinGraph.actions.bulkCreateNames(payload, projectId)
+                                }
+                                when (result) {
                                     is ActionResult.Success -> onDismiss()
                                     is ActionResult.Failure -> error = result.cause.message ?: "Import failed. Nothing was added."
                                     else -> error = "Import was refused. Nothing was added."
                                 }
                                 busy = false; onBusyChanged(false)
                             }
-                        }) { Text(if (busy) "Adding…" else if (!bulk) "Create" else if (preview == null) "Preview" else "Add ${preview!!.size} items") }
+                        }) {
+                            Text(
+                                when {
+                                    busy -> "Adding…"
+                                    parsing -> "Previewing…"
+                                    !bulk -> "Create"
+                                    preview == null -> "Preview"
+                                    else -> "Add ${preview!!.size} items"
+                                }
+                            )
+                        }
                     }
                     }
                 }
@@ -192,7 +292,7 @@ internal fun BulkCreationDialog(title: String, placeholder: String, projectId: S
                         IconButton(onClick = { help = false }) { Icon(Icons.Outlined.Close, "Close format help", tint = muted) }
                     }
                     Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Ask your AI tool to convert your information using this format.", fontSize = 13.sp, color = muted)
+                        Text("Ask your AI tool to convert your information using this format, then Choose JSON file or paste. File import avoids clipboard character limits.", fontSize = 13.sp, color = muted)
                         Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFFF5F6F9), border = BorderStroke(1.dp, line)) {
                             Text(formatExample, Modifier.padding(12.dp), fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = ink)
                         }
