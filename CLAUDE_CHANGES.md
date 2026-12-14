@@ -2058,3 +2058,12 @@ Done - extend that table column-wise and row-wise - I don't want to see the popu
   `Virlin-debug-<short sha>.apk` as the run artifact `virlin-debug-apk-<short sha>` (kept 30 days).
 - No app code, Gradle file or golden screenshot changed. `gradlew` stays mode 100644 in Git;
   the workflow makes it executable on the runner.
+
+## 2026-12-14 CI: newest main APK kept on the builds-only `apk-latest` branch
+
+**Requested by:** User ("Set it up"), so the APK can be handed over in chat.
+
+- `android-debug-apk.yml`: job permission raised to `contents: write`; new last step, on `main`
+  only, replaces the `apk-latest` branch with one fresh commit holding just the newest
+  `Virlin-debug-<short sha>.apk` and a `SOURCE_COMMIT` file. Old APKs are not kept (~29 MB total).
+  Pushes to `apk-latest` are ignored by the workflow. No other branch is rewritten.

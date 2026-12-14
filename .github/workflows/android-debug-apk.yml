@@ -4,6 +4,8 @@ name: Android debug APK
 # Open the run on the repository's Actions tab and download "virlin-debug-apk-…" under Artifacts.
 on:
   push:
+    branches-ignore:
+      - apk-latest
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
@@ -19,7 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
-      contents: read
+      # write is used only by the last step, which replaces the builds-only apk-latest branch.
+      contents: write
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -60,3 +63,24 @@ jobs:
           path: ${{ steps.apk.outputs.path }}
           if-no-files-found: error
           retention-days: 30
+
+      # Keeps ONLY the newest main-branch APK on the builds-only branch "apk-latest".
+      # Each run replaces that branch with a single fresh commit, so old APKs are not kept
+      # and the repository does not grow with every build. No other branch is touched.
+      - name: Save newest APK to the apk-latest branch
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK_PATH: ${{ steps.apk.outputs.path }}
+        run: |
+          work="$RUNNER_TEMP/apk-latest"
+          mkdir -p "$work"
+          cp "$APK_PATH" "$work/"
+          cd "$work"
+          echo "$GITHUB_SHA" > SOURCE_COMMIT
+          git init -q -b apk-latest
+          git add .
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898099+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Debug APK for ${GITHUB_SHA::7}"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" apk-latest
