@@ -53,6 +53,7 @@ import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.Print
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.Notes
 import androidx.compose.material.icons.outlined.Style
@@ -135,6 +136,7 @@ fun VirlinNotesScreen(
     onTool: (NoteTool) -> Unit,
     onAddBlock: () -> Unit,
     onPreview: () -> Unit,
+    onShareLink: () -> Unit,
     headingLevels: List<Int>,
     onHeadingFoldLevel: (Int?) -> Unit,
     headingFoldRequest: Int = 0,
@@ -194,6 +196,12 @@ fun VirlinNotesScreen(
             )
             IconButton(onClick = onPreview, modifier = Modifier.size(40.dp).testTag("notes_preview_button")) {
                 Icon(Icons.Outlined.Visibility, contentDescription = "Read note preview", tint = Green)
+            }
+            IconButton(
+                onClick = onShareLink,
+                modifier = Modifier.size(40.dp).testTag("notes_share_link_button"),
+            ) {
+                Icon(Icons.Outlined.Share, contentDescription = "Share note link", tint = Green)
             }
             Row(
                 Modifier.padding(start = 2.dp, end = 6.dp)

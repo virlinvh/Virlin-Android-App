@@ -720,6 +720,21 @@ fun NotesRoute(
                 navController.navigate(notesReaderRoute(ownerKey, title)) { launchSingleTop = true }
             }
         },
+        onShareLink = {
+            val intent = com.virlin.app.platform.NoteDeepLinks.shareIntent(
+                ownerKey = ownerKey,
+                title = state.title.ifBlank { title }.ifBlank { null },
+            )
+            if (intent == null) {
+                vm.openDialog(NoteDialog.Message("This note cannot be shared as a link."))
+            } else {
+                runCatching {
+                    context.startActivity(android.content.Intent.createChooser(intent, "Share note link"))
+                }.onFailure {
+                    vm.openDialog(NoteDialog.Message("No share target is available on this device."))
+                }
+            }
+        },
         headingLevels = state.blocks.mapNotNull { block ->
             block.type.headingLevel.takeIf { it > 0 }
         }.distinct().sortedDescending(),
