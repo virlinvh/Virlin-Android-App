@@ -312,7 +312,8 @@ object GoogleDocsPaste {
         private fun alignment(node: Element): NoteDocAlign? = when (css(node.attr("style").lowercase(), "text-align")) {
             "center" -> NoteDocAlign.CENTER
             "right", "end" -> NoteDocAlign.RIGHT
-            "left", "start", "justify" -> NoteDocAlign.LEFT
+            "justify" -> NoteDocAlign.JUSTIFY
+            "left", "start" -> NoteDocAlign.LEFT
             else -> null
         }
     }

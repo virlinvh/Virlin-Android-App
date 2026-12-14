@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FontDownload
 import androidx.compose.material.icons.outlined.FormatAlignCenter
+import androidx.compose.material.icons.outlined.FormatAlignJustify
 import androidx.compose.material.icons.outlined.FormatAlignLeft
 import androidx.compose.material.icons.outlined.FormatAlignRight
 import androidx.compose.material.icons.outlined.FormatBold
@@ -130,6 +131,7 @@ private val formatTools = listOf(
     AddToolSpec(NoteTool.ALIGN_LEFT, "Align left", Icons.Outlined.FormatAlignLeft),
     AddToolSpec(NoteTool.ALIGN_CENTER, "Centre", Icons.Outlined.FormatAlignCenter),
     AddToolSpec(NoteTool.ALIGN_RIGHT, "Align right", Icons.Outlined.FormatAlignRight),
+    AddToolSpec(NoteTool.ALIGN_JUSTIFY, "Justify", Icons.Outlined.FormatAlignJustify),
     AddToolSpec(NoteTool.LINE_SPACING, "Spacing", Icons.Outlined.FormatLineSpacing),
     AddToolSpec(NoteTool.INDENT, "Indent", Icons.AutoMirrored.Outlined.FormatIndentIncrease),
     AddToolSpec(NoteTool.OUTDENT, "Outdent", Icons.AutoMirrored.Outlined.FormatIndentDecrease),

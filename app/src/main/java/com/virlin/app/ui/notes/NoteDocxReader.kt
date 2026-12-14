@@ -359,6 +359,7 @@ internal object NoteDocxReader {
                     "jc" -> align = when (attr(p, "val")) {
                         "center" -> NoteDocAlign.CENTER
                         "right", "end" -> NoteDocAlign.RIGHT
+                        "both", "distribute" -> NoteDocAlign.JUSTIFY
                         else -> NoteDocAlign.LEFT
                     }
                     "rPr", "sectPr", "pPrChange" -> skip(p)

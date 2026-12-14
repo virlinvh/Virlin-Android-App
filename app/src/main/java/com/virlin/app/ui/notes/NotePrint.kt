@@ -315,7 +315,8 @@ internal object NotePrintRenderer {
                 val body = styled(b.text, b.runs, src)
                 val title = b.promptTitle?.trim().orEmpty()
                 val text = if (title.isEmpty()) body else labelled(title, 13 * SP, c.accent, semiBold(), true, body)
-                flow.text(staticLayout(text, basePaint(b, c), width - 2 * box.padX, align(b.align), lineMultiplier(b)),
+                flow.text(staticLayout(text, basePaint(b, c), width - 2 * box.padX, align(b.align),
+                    lineMultiplier(b), justify = b.align == NoteDocAlign.JUSTIFY),
                     x + box.padX, box)
             }
             NoteDocBlockType.CHECKLIST -> {
@@ -542,7 +543,8 @@ internal object NotePrintRenderer {
     // ------------------------------------------------------------------ text
 
     private fun blockLayout(src: NotePrintSource, b: NoteDocBlock, width: Float): StaticLayout =
-        staticLayout(styled(b.text, b.runs, src), basePaint(b, src.colors), width, align(b.align), lineMultiplier(b))
+        staticLayout(styled(b.text, b.runs, src), basePaint(b, src.colors), width, align(b.align),
+            lineMultiplier(b), justify = b.align == NoteDocAlign.JUSTIFY)
 
     private fun basePaint(b: NoteDocBlock, c: NotePrintColors): TextPaint = textPaint(
         NotesViewModel.defaultSizeFor(b.type) * SP,
@@ -564,7 +566,7 @@ internal object NotePrintRenderer {
     private fun align(a: NoteDocAlign) = when (a) {
         NoteDocAlign.CENTER -> Layout.Alignment.ALIGN_CENTER
         NoteDocAlign.RIGHT -> Layout.Alignment.ALIGN_OPPOSITE
-        NoteDocAlign.LEFT -> Layout.Alignment.ALIGN_NORMAL
+        NoteDocAlign.LEFT, NoteDocAlign.JUSTIFY -> Layout.Alignment.ALIGN_NORMAL
     }
 
     private fun styled(text: String, runs: List<NoteDocRun>, src: NotePrintSource,
@@ -621,11 +623,16 @@ internal object NotePrintRenderer {
     }
 
     private fun staticLayout(text: CharSequence, paint: TextPaint, width: Float, align: Layout.Alignment,
-                             multiplier: Float): StaticLayout =
+                             multiplier: Float, justify: Boolean = false): StaticLayout =
         StaticLayout.Builder.obtain(text, 0, text.length, paint, width.toInt().coerceAtLeast(1))
             .setAlignment(align)
             .setLineSpacing(0f, multiplier.coerceAtLeast(1f))
             .setIncludePad(false)
+            .also {
+                if (justify && Build.VERSION.SDK_INT >= 26) {
+                    it.setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD)
+                }
+            }
             .build()
 
     private fun textPaint(size: Float, color: Int, face: Typeface) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {

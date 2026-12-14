@@ -34,7 +34,7 @@ enum class NoteDocBlockType {
     }
 }
 
-enum class NoteDocAlign { LEFT, CENTER, RIGHT }
+enum class NoteDocAlign { LEFT, CENTER, RIGHT, JUSTIFY }
 
 /** Character-level marks that can overlap freely on the same range. */
 enum class NoteDocMark { BOLD, ITALIC, UNDERLINE, STRIKE, CODE }

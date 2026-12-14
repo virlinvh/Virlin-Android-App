@@ -54,7 +54,10 @@ object NotePasteParser {
                 fromMarkdown(plainText, imageResolver)) else htmlBlocks
         else fromMarkdown(plainText, imageResolver)
         val grouped = groupMetricCards(blocks)
-        return ChatPromptCards.group(grouped)
+        val prompted = ChatPromptCards.group(grouped)
+        // Illustrations / SVG drawings / missing ChatGPT-style citation shells — only what the
+        // clipboard actually carried; never invent an interactive widget.
+        return NoteIllustrationPaste.enrich(htmlText, prompted)
     }
 
     private val RESTORABLE = setOf(NoteDocBlockType.CODE, NoteDocBlockType.PROMPT, NoteDocBlockType.TABLE)
@@ -364,12 +367,6 @@ object NotePasteParser {
             if (web != null) listOf(NoteDocRun(0, label.length, emptySet(), linkUrl = web)) else emptyList())
     }
 
-    /** A drawn diagram keeps its words, one label per line. Icons (no words) are chrome and add nothing. */
-    private fun svgLabels(svg: Element): NoteDocBlock? {
-        val labels = svg.getElementsByTag("text").map { it.text().trim() }.filter(String::isNotEmpty)
-        return if (labels.isEmpty()) null else block(NoteDocBlockType.PARAGRAPH, labels.joinToString("\n"))
-    }
-
     private fun fromHtml(html: String, imageResolver: ((String) -> String?)?): List<NoteDocBlock> {
         val document = Jsoup.parseBodyFragment(html)
         val result = mutableListOf<NoteDocBlock>()
@@ -378,7 +375,9 @@ object NotePasteParser {
         fun media(node: Element) {
             when (node.normalName()) {
                 "img" -> result += imageBlock(node.attr("src"), node.attr("alt"), imageResolver)
-                "svg" -> svgLabels(node)?.let { result += it }
+                // Words stay as a paragraph; the drawing itself is kept as an SVG CODE block so
+                // it is not silently dropped the way ChatGPT canvas widgets are.
+                "svg" -> result += NoteIllustrationPaste.svgBlocks(node)
             }
         }
         fun collect(element: Element, type: NoteDocBlockType, indent: Int) {
@@ -519,6 +518,15 @@ object NotePasteParser {
                         "ul", "ol" -> visit(node, if (tag == "ul") NoteDocBlockType.BULLET
                             else NoteDocBlockType.NUMBERED, indent)
                         "hr" -> result += block(NoteDocBlockType.DIVIDER, "")
+                        // Icon-only ChatGPT buttons often expose the real label only on aria-label
+                        // ("Copy prompt" / "Copy" / "Share"); visible text may be empty.
+                        "button" -> {
+                            val label = node.attr("aria-label").trim().ifBlank { node.text().trim() }
+                            if (label.isNotEmpty()) {
+                                collect(Element("p").text(label),
+                                    listType ?: NoteDocBlockType.PARAGRAPH, indent)
+                            }
+                        }
                         "table" -> {
                             val rows = node.select("tr").map { row ->
                                 row.select("th,td").map { it.text() }

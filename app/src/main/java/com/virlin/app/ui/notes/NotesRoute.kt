@@ -241,13 +241,16 @@ fun NotesRoute(
     }
     val pasteClipboardImage: () -> Unit = {
         vm.closeDialog()
-        val uris = runCatching { NoteClipboardImages.uris(context) }.getOrDefault(emptyList())
-        if (uris.isEmpty()) vm.openDialog(NoteDialog.Message("The clipboard no longer holds a picture."))
-        else scope.launch {
-            uris.forEach { uri ->
-                runCatching { withContext(Dispatchers.IO) { NoteImageStore.import(context, uri) } }
-                    .onSuccess(vm::insertImage)
-                    .onFailure { vm.openDialog(NoteDialog.Message(it.message ?: "Could not paste the picture")) }
+        scope.launch {
+            val (visuals, error) = withContext(Dispatchers.IO) {
+                NoteClipboardImagePasteHost.importClipboardVisuals(context)
+            }
+            if (visuals.hasContent) {
+                vm.insertClipboardVisuals(visuals.imagePaths, visuals.svgMarkups)
+            }
+            if (error != null) vm.openDialog(NoteDialog.Message(error))
+            else if (!visuals.hasContent) {
+                vm.openDialog(NoteDialog.Message("Could not paste the picture or SVG drawing"))
             }
         }
     }
@@ -627,7 +630,12 @@ fun NotesRoute(
             val result = runCatching {
                 withContext(Dispatchers.IO) {
                     NoteSourceClipboard.read(context)?.let { copy ->
-                        NoteSourcePaste.parse(source, copy.plain, copy.html, NoteSourceClipboard.imageResolver(context))
+                        val blocks = NoteSourcePaste.parse(source, copy.plain, copy.html,
+                            NoteSourceClipboard.imageResolver(context))
+                        val extra = NoteClipboardImages.uris(context).mapNotNull { uri ->
+                            runCatching { NoteImageStore.import(context, uri) }.getOrNull()
+                        }
+                        com.virlin.app.domain.notedoc.NoteIllustrationPaste.enrich(copy.html, blocks, extra)
                     }
                 }
             }
@@ -1425,6 +1433,7 @@ internal fun PreviewBlock(block: NoteDocBlock, before: List<NoteDocBlock>) {
                     textAlign = when (block.align) {
                         NoteDocAlign.CENTER -> TextAlign.Center
                         NoteDocAlign.RIGHT -> TextAlign.End
+                        NoteDocAlign.JUSTIFY -> TextAlign.Justify
                         NoteDocAlign.LEFT -> TextAlign.Start
                     },
                     modifier = Modifier.fillMaxWidth(),

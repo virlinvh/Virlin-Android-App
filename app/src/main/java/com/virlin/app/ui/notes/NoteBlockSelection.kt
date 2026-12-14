@@ -25,6 +25,33 @@ internal fun blockRange(blocks: List<NoteDocBlock>, shown: List<NoteDocBlock>, f
     return (minOf(a, b)..maxOf(a, b)).flatMapTo(LinkedHashSet()) { blockWithFolded(blocks, shownIds, shown[it].id) }
 }
 
+/**
+ * Next multi-select set after tapping [tappedId].
+ *
+ * - Tapping a selected block deselects it (and what it folds away).
+ * - Tapping an unselected block while [anchorId] is still selected fills the inclusive
+ *   shown range from that anchor to the tap (fold-aware), unioned with the existing set —
+ *   so selecting the first and last endpoints selects everything between.
+ * - Otherwise adds only the tapped block (and what it folds away).
+ */
+internal fun toggleOrRangeSelect(
+    blocks: List<NoteDocBlock>,
+    shown: List<NoteDocBlock>,
+    selected: Set<String>,
+    anchorId: String?,
+    tappedId: String,
+): Set<String> {
+    val shownIds = shown.mapTo(HashSet()) { it.id }
+    val group = blockWithFolded(blocks, shownIds, tappedId)
+    if (tappedId in selected) return selected - group.toSet()
+    val from = anchorId?.takeIf { it in shownIds && it in selected }
+    return if (from != null && from != tappedId) {
+        selected + blockRange(blocks, shown, from, tappedId)
+    } else {
+        selected + group
+    }
+}
+
 /** The index range of [selected] in [blocks] when the selected blocks sit next to each other. */
 internal fun contiguousBlockRange(blocks: List<NoteDocBlock>, selected: Set<String>): IntRange? {
     val indices = blocks.indices.filter { blocks[it].id in selected }

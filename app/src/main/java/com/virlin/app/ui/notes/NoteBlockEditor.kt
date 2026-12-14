@@ -116,6 +116,7 @@ import com.virlin.app.domain.notedoc.NoteDocBlockType
 import com.virlin.app.domain.notedoc.NoteDocMark
 import com.virlin.app.domain.notedoc.NoteDocTable
 import com.virlin.app.domain.notedoc.NoteDocRun
+import com.virlin.app.domain.notedoc.NoteIllustrationPaste
 import com.virlin.app.domain.notedoc.NoteListStyles
 import com.virlin.app.domain.notedoc.NoteRuns
 import com.virlin.app.domain.notedoc.visibleNoteBlocks
@@ -222,6 +223,7 @@ fun NoteBlockEditor(
     val currentBlocks by rememberUpdatedState(state.blocks)
     val currentVisible by rememberUpdatedState(visible)
     LaunchedEffect(documentSelectionMode) {
+        if (!documentSelectionMode) selectionAnchor = null
         // The reading view keeps no reading position and never moves the editor's insert point.
         if (readOnly) return@LaunchedEffect
         val cameFrom = previousSelectionMode
@@ -269,6 +271,7 @@ fun NoteBlockEditor(
     val blockFocus = remember { HashMap<String, FocusRequester>() }
     CompositionLocalProvider(LocalBlockFocus provides blockFocus) {
     NotePageScale(if (paged) pageView else null, modifier) { pageModifier, deskGap ->
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(pageModifier.fillMaxWidth().fillMaxHeight().testTag("notes_editor_scroll"),
         state = scroll, contentPadding = PaddingValues(top = if (paged) deskGap else NoteDocumentTopSpace)) {
         if (readOnly && readerHeader != null) item(key = "reader_header") { readerHeader() }
@@ -283,10 +286,11 @@ fun NoteBlockEditor(
                     block = block,
                     selected = block.id in selectedBlockIds,
                     onTap = {
-                        val group = blockWithFolded(state.blocks, shownIds, block.id)
-                        selectionAnchor = block.id
+                        // First tap sets the anchor; second tap fills every shown block between.
                         onSelectedBlockIdsChange(
-                            if (block.id in selectedBlockIds) selectedBlockIds - group.toSet() else selectedBlockIds + group)
+                            toggleOrRangeSelect(
+                                state.blocks, visible, selectedBlockIds, selectionAnchor, block.id))
+                        selectionAnchor = block.id
                     },
                     onLongPress = {
                         val from = selectionAnchor?.takeIf { it in shownIds } ?: block.id
@@ -316,13 +320,21 @@ fun NoteBlockEditor(
             }
         } else {
             itemsIndexed(visible, key = { _, block -> block.id }) { visibleIndex, block ->
+                val previous = visible.getOrNull(visibleIndex - 1)
+                if (NoteIllustrationPaste.isCitationTrail(block, previous)) return@itemsIndexed
+                val next = visible.getOrNull(visibleIndex + 1)
                 Spacer(Modifier.height(NoteDocumentLayout.beforeDp(block, visibleIndex).dp))
                 NoteBlockRow(block, numbers[block.id] ?: 0, state, vm, headingFoldMode,
-                    focusRequestFor, { focusRequestFor = null }, rowActions)
-                Spacer(Modifier.height(NoteDocumentLayout.afterDp(block, visible.getOrNull(visibleIndex + 1)).dp))
+                    focusRequestFor, { focusRequestFor = null }, rowActions, nextBlock = next)
+                Spacer(Modifier.height(NoteDocumentLayout.afterDp(block,
+                    if (NoteIllustrationPaste.isCitationLead(block, next)) visible.getOrNull(visibleIndex + 2)
+                    else next).dp))
             }
         }
         item { Spacer(Modifier.height(if (paged) deskGap * 6 else if (readOnly) 124.dp else 76.dp)) }
+    }
+    // Fast fling ×2 → ChatGPT-style jump chip; ordinary reading never shows it.
+    NoteFastScrollJumpOverlay(scroll = scroll, modifier = Modifier.matchParentSize())
     }
     }
     }
@@ -585,6 +597,7 @@ private fun NoteBlockRow(
     focusRequestFor: String?,
     onFocusHandled: () -> Unit,
     actions: NoteRowActions,
+    nextBlock: NoteDocBlock? = null,
 ) {
     val indent = (block.indent * 18).dp
     val quoteAccent = Green
@@ -592,15 +605,29 @@ private fun NoteBlockRow(
     when (block.type) {
         NoteDocBlockType.IMAGE -> {
             val focusManager = LocalFocusManager.current
-            NoteImageBlock(block.imagePath, Modifier.padding(start = indent),
-                selected = state.selectedImageId == block.id,
-                onClick = if (readOnly) null else {
-                    {
-                        // The keyboard steps aside so the image tools strip has the screen.
-                        focusManager.clearFocus()
-                        vm?.selectImage(block.id)
-                    }
-                })
+            if (NoteIllustrationPaste.isCitationLead(block, nextBlock) && nextBlock != null) {
+                NoteCitationCard(
+                    image = block,
+                    equation = nextBlock,
+                    modifier = Modifier.padding(start = indent, top = 4.dp, bottom = 4.dp),
+                    onSelectImage = if (readOnly) null else {
+                        {
+                            focusManager.clearFocus()
+                            vm?.selectImage(block.id)
+                        }
+                    },
+                )
+            } else {
+                NoteImageBlock(block.imagePath, Modifier.padding(start = indent),
+                    selected = state.selectedImageId == block.id,
+                    onClick = if (readOnly) null else {
+                        {
+                            // The keyboard steps aside so the image tools strip has the screen.
+                            focusManager.clearFocus()
+                            vm?.selectImage(block.id)
+                        }
+                    })
+            }
         }
         NoteDocBlockType.VIDEO -> {
             val focusManager = LocalFocusManager.current
@@ -717,6 +744,9 @@ private fun NoteBlockRow(
         }
 
         NoteDocBlockType.CODE -> {
+            if (NoteIllustrationPaste.isSvgDrawing(block)) {
+                NoteSvgCitationCard(block, Modifier.padding(start = indent, top = 4.dp, bottom = 4.dp))
+            } else {
             val equation = NoteMath.isEquation(block)
             val syntax = remember(block.text, equation) {
                 if (equation) null else CodeHighlighter.highlight(block.text)
@@ -753,6 +783,7 @@ private fun NoteBlockRow(
             } else {
                 BlockTextField(block, state, vm, Modifier.fillMaxWidth(), focusRequestFor, onFocusHandled,
                     readOnly, syntax = syntax)
+            }
             }
             }
         }
@@ -865,22 +896,29 @@ private fun BlockTextField(
     }
     val accent = Green
     val style = blockTextStyle(block)
-    val value = TextFieldValue(
+    val selection = if (focused) {
+        TextRange(
+            state.selection.start.coerceIn(0, block.text.length),
+            state.selection.end.coerceIn(0, block.text.length),
+        )
+    } else {
+        TextRange(block.text.length)
+    }
+    // AppCompat EditText advertises image MIME types so OEM clipboard panels can paste pictures.
+    NoteImageCapableTextField(
         text = block.text,
-        selection = if (focused) {
-            TextRange(
-                state.selection.start.coerceIn(0, block.text.length),
-                state.selection.end.coerceIn(0, block.text.length),
-            )
-        } else {
-            TextRange(block.text.length)
-        },
-    )
-    BasicTextField(
-        value = value,
-        onValueChange = { next ->
-            if (next.text != block.text) {
-                val (_, _, insertedCount) = NoteRuns.diff(block.text, next.text)
+        selection = selection,
+        runs = block.runs,
+        textStyle = style,
+        accent = accent,
+        readOnly = state.pasting,
+        focusRequester = requester,
+        testTag = "notes_block_${block.id}",
+        syntaxTokens = syntax?.tokens.orEmpty(),
+        placeholder = if (!focused) placeholderFor(block, state) else "",
+        onValueChange = { nextText, nextSelection ->
+            if (nextText != block.text) {
+                val (_, _, insertedCount) = NoteRuns.diff(block.text, nextText)
                 // A single typed character is never a structured paste; skip copying a possibly
                 // huge clipboard across the binder on every keystroke.
                 val clip = if (insertedCount < 2) null
@@ -891,7 +929,11 @@ private fun BlockTextField(
                     ?: (item?.text as? Spanned)?.let {
                         Html.toHtml(it, Html.TO_HTML_PARAGRAPH_LINES_CONSECUTIVE)
                     }
-                if (!vm.pasteStructured(block.id, next.text,
+                val extraImages = clip?.let { NoteClipboardImages.imageUris(context, it) }
+                    ?.mapNotNull { uri ->
+                        runCatching { NoteImageStore.import(context, uri) }.getOrNull()
+                    }.orEmpty()
+                if (!vm.pasteStructured(block.id, nextText,
                         pasted.orEmpty(), richHtml, imageResolver = { source ->
                             runCatching {
                                 when {
@@ -905,53 +947,33 @@ private fun BlockTextField(
                                     else -> null
                                 }
                             }.getOrNull()
-                        }, clipSummary = clip?.let { clipSummary(context, it) })) {
-                    vm.onTextChanged(block.id, next.text, next.selection)
+                        }, clipSummary = clip?.let { clipSummary(context, it) },
+                        extraImagePaths = extraImages)) {
+                    vm.onTextChanged(block.id, nextText, nextSelection)
                 }
             } else {
-                vm.onSelectionChanged(block.id, next.selection)
+                vm.onSelectionChanged(block.id, nextSelection)
             }
         },
-        readOnly = state.pasting,
-        textStyle = style,
-        cursorBrush = SolidColor(Green),
-        visualTransformation = remember(block.runs, block.text, block.type, accent, syntax) {
-            if (syntax != null && syntax.tokens.isNotEmpty()) CodeSyntaxTransformation(syntax.tokens, block.runs, accent)
-            else NoteRunTransformation(block.runs, accent)
+        onFocusChanged = { isFocused ->
+            hasInputFocus.value = isFocused
+            vm.onFocusChanged(block.id, isFocused)
+            if (isFocused && focusRequestFor == block.id) onFocusHandled()
         },
-        decorationBox = { inner ->
-            if (block.text.isEmpty() && !focused) {
-                Text(
-                    placeholderFor(block, state),
-                    color = Muted.copy(alpha = .75f),
-                    style = style.copy(color = Muted.copy(alpha = .75f)),
-                )
-            }
-            inner()
+        onVisualsImported = { visuals ->
+            vm.insertClipboardVisuals(visuals.imagePaths, visuals.svgMarkups)
         },
-        modifier = modifier
-            .focusRequester(requester)
-            .onFocusChanged {
-                hasInputFocus.value = it.isFocused
-                vm.onFocusChanged(block.id, it.isFocused)
-                if (it.isFocused && focusRequestFor == block.id) onFocusHandled()
+        onImageFailure = { vm.openDialog(NoteDialog.Message(it)) },
+        onBackspaceAtStart = {
+            if (!(focused && state.selection.collapsed && state.selection.start == 0)) false
+            else {
+                val above = vm.backspaceMergeTarget(block.id)
+                val handled = vm.onBackspaceAtStart(block.id)
+                if (handled && above != null) blockFocus?.get(above)?.let { runCatching { it.requestFocus() } }
+                handled
             }
-            .onPreviewKeyEvent { event ->
-                // Backspace at offset zero joins blocks, which a text field alone cannot see.
-                if (event.type == KeyEventType.KeyDown && event.key == Key.Backspace &&
-                    focused && state.selection.collapsed && state.selection.start == 0
-                ) {
-                    val above = vm.backspaceMergeTarget(block.id)
-                    val handled = vm.onBackspaceAtStart(block.id)
-                    // This field is still on screen: hand focus to the block it merged into now,
-                    // so the keyboard stays up instead of closing and reopening on every press.
-                    if (handled && above != null) blockFocus?.get(above)?.let { runCatching { it.requestFocus() } }
-                    handled
-                } else {
-                    false
-                }
-            }
-            .testTag("notes_block_${block.id}"),
+        },
+        modifier = modifier,
     )
 }
 
@@ -966,6 +988,7 @@ private fun blockTextStyle(block: NoteDocBlock) = TextStyle(
     textAlign = when (block.align) {
         NoteDocAlign.CENTER -> TextAlign.Center
         NoteDocAlign.RIGHT -> TextAlign.End
+        NoteDocAlign.JUSTIFY -> TextAlign.Justify
         NoteDocAlign.LEFT -> TextAlign.Start
     },
 )

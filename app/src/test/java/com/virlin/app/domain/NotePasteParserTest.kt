@@ -2,8 +2,10 @@ package com.virlin.app.domain
 
 import androidx.compose.ui.text.TextRange
 import com.virlin.app.domain.action.DefaultVirlinActions
+import com.virlin.app.domain.notedoc.NoteDocBlock
 import com.virlin.app.domain.notedoc.NoteDocBlockType
 import com.virlin.app.domain.notedoc.NoteDocMark
+import com.virlin.app.domain.notedoc.NoteIllustrationPaste
 import com.virlin.app.domain.notedoc.NoteMath
 import com.virlin.app.domain.notedoc.NotePasteParser
 import com.virlin.app.domain.repository.InMemoryWorkStreamRepository
@@ -460,11 +462,41 @@ class NotePasteParserTest {
         assertEquals("https://example.com/flow.png", pasted[1].runs.single().linkUrl)
     }
 
-    @Test fun drawnDiagramKeepsItsWordsOnePerLineAndIconsAddNothing() {
+    @Test fun drawnDiagramKeepsItsWordsAndSvgMarkup() {
         val html = "<p>Steps <svg viewBox='0 0 10 10'><path d='M0 0'/></svg></p>" +
             "<svg><rect/><text>Introduce yourself</text><text>Ask permission</text></svg>"
         val pasted = NotePasteParser.parse("Steps", html)
-        assertEquals(listOf("Steps", "Introduce yourself\nAsk permission"), pasted.map { it.text })
+        assertEquals(NoteDocBlockType.PARAGRAPH, pasted[0].type)
+        assertEquals("Steps", pasted[0].text)
+        // Path-only drawing is kept as an SVG citation block (not silently dropped).
+        assertTrue(pasted.any {
+            it.type == NoteDocBlockType.CODE && it.text.contains("<path", ignoreCase = true)
+        })
+        assertTrue(pasted.any { it.text == "Introduce yourself\nAsk permission" })
+        assertTrue(pasted.any {
+            it.type == NoteDocBlockType.CODE && it.text.contains("<rect", ignoreCase = true)
+        })
+    }
+
+    @Test fun chatGptCanvasIllustrationBecomesCitationPlaceholder() {
+        val html = "<p>For example, teaching sine:</p>" +
+            "<div aria-label='Illustration'><canvas width='320' height='240'></canvas></div>" +
+            "<p>\\(x^2 + y^2 = 1\\)</p>"
+        val pasted = NotePasteParser.parse(
+            "For example, teaching sine:\n\n\\(x^2 + y^2 = 1\\)", html)
+        assertTrue(pasted.any {
+            it.type == NoteDocBlockType.QUOTE &&
+                it.text == NoteIllustrationPaste.MISSING_CITATION
+        })
+        assertTrue(pasted.any { NoteMath.isEquation(it) || it.text.contains("x^2") })
+    }
+
+    @Test fun imageBesideEquationIsCitationLead() {
+        val image = NoteDocBlock(id = "i", type = NoteDocBlockType.IMAGE, imagePath = "abc")
+        val math = NoteDocBlock(id = "m", type = NoteDocBlockType.CODE,
+            text = "x^2 + y^2 = 1", mathMode = true)
+        assertTrue(NoteIllustrationPaste.isCitationLead(image, math))
+        assertTrue(NoteIllustrationPaste.isCitationTrail(math, image))
     }
 
     @Test fun markdownImageLineBecomesAnImageOrItsLinkedDescription() {

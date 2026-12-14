@@ -283,6 +283,45 @@ class NotesEditorTest {
         assertEquals(blocks, repo.getNoteDoc("owner-1")!!.blocks)
     }
 
+    @Test fun insertImages_placesAllAsOneUndoStep() = runTest {
+        val vm = vm()
+        advanceUntilIdle()
+        val first = vm.focusFirst()
+        vm.insertImages(listOf(
+            "123e4567-e89b-12d3-a456-426614174000",
+            "123e4567-e89b-12d3-a456-426614174001",
+        ))
+        val blocks = vm.state.value.blocks
+        assertEquals(first, blocks[0].id)
+        assertEquals(NoteDocBlockType.IMAGE, blocks[1].type)
+        assertEquals(NoteDocBlockType.IMAGE, blocks[2].type)
+        assertEquals("123e4567-e89b-12d3-a456-426614174001", blocks[2].imagePath)
+        assertEquals(NoteDocBlockType.PARAGRAPH, blocks[3].type)
+        vm.undo()
+        assertEquals(1, vm.state.value.blocks.size)
+        assertEquals(first, vm.state.value.blocks.single().id)
+    }
+
+    @Test fun insertSvgDrawings_placesCodeDrawingAndPersistsUndo() = runTest {
+        val vm = vm()
+        advanceUntilIdle()
+        val first = vm.focusFirst()
+        val svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+              <circle cx="20" cy="20" r="10"/>
+            </svg>
+        """.trimIndent()
+        vm.insertSvgDrawings(listOf(svg))
+        val blocks = vm.state.value.blocks
+        assertEquals(first, blocks[0].id)
+        assertEquals(NoteDocBlockType.CODE, blocks[1].type)
+        assertTrue(blocks[1].text.contains("<svg", ignoreCase = true))
+        assertEquals(false, blocks[1].mathMode)
+        assertEquals(NoteDocBlockType.PARAGRAPH, blocks[2].type)
+        vm.undo()
+        assertEquals(1, vm.state.value.blocks.size)
+    }
+
     @Test fun toggleCreatesNestedParagraphAndCollapsePersists() = runTest {
         val repo = InMemoryWorkStreamRepository()
         val vm = vm(repo)
@@ -582,6 +621,11 @@ class NotesEditorTest {
         assertEquals(NoteDocAlign.CENTER, vm.state.value.blocks.first().align)
         vm.onTool(NoteTool.ALIGN_RIGHT)
         assertEquals(NoteDocAlign.RIGHT, vm.state.value.blocks.first().align)
+        vm.onTool(NoteTool.ALIGN_JUSTIFY)
+        assertEquals(NoteDocAlign.JUSTIFY, vm.state.value.blocks.first().align)
+        assertTrue(NoteTool.ALIGN_JUSTIFY in vm.toolState().active)
+        vm.onTool(NoteTool.ALIGN_LEFT)
+        assertEquals(NoteDocAlign.LEFT, vm.state.value.blocks.first().align)
         vm.onTool(NoteTool.INDENT)
         vm.onTool(NoteTool.INDENT)
         assertEquals(2, vm.state.value.blocks.first().indent)

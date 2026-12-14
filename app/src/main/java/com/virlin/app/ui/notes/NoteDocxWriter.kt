@@ -99,7 +99,12 @@ internal object NoteDocxWriter {
     // ---- Blocks ------------------------------------------------------------------------------
 
     private fun block(b: NoteDocBlock, numId: Int?, doc: Doc): String {
-        val jc = when (b.align) { NoteDocAlign.CENTER -> "center"; NoteDocAlign.RIGHT -> "right"; else -> null }
+        val jc = when (b.align) {
+            NoteDocAlign.CENTER -> "center"
+            NoteDocAlign.RIGHT -> "right"
+            NoteDocAlign.JUSTIFY -> "both"
+            NoteDocAlign.LEFT -> null
+        }
         val line = if (b.lineSpacing != 1f && b.lineSpacing > 0f) (288 * b.lineSpacing).toInt() else null
         val indent = b.indent.coerceIn(0, 8)
         val ind = if (indent > 0) indent * 360 else null

@@ -26,6 +26,7 @@ import com.virlin.app.domain.notedoc.NoteTextCases
 import com.virlin.app.domain.notedoc.NoteWordCount
 import com.virlin.app.domain.notedoc.NotePasteParser
 import com.virlin.app.domain.notedoc.GoogleDocsPaste
+import com.virlin.app.domain.notedoc.NoteIllustrationPaste
 import com.virlin.app.domain.notedoc.NotePasteReport
 import com.virlin.app.domain.notedoc.NotePasteSafety
 import com.virlin.app.domain.notedoc.VirlinNoteCodec
@@ -340,7 +341,8 @@ class NotesViewModel(
 
     fun pasteStructured(blockId: String, newText: String, plainText: String,
         htmlText: String? = null, imageResolver: ((String) -> String?)? = null,
-        clipSummary: NotePasteReport.ClipMeta? = null): Boolean {
+        clipSummary: NotePasteReport.ClipMeta? = null,
+        extraImagePaths: List<String> = emptyList()): Boolean {
         val s = _state.value
         // While a large paste is formatting the fields are read-only; a late callback from the
         // old input connection must not edit the document underneath it.
@@ -362,7 +364,8 @@ class NotesViewModel(
             GoogleDocsPaste.isGoogleDocsHtml(htmlText) && GoogleDocsPaste.hasRemoteImages(htmlText)
         if (insertedText.length > NotePasteSafety.BACKGROUND_CHARS || largeHtml && (clipboardMatches || docsMatches) ||
             docsPictures) {
-            pasteInBackground(original, from, removed, insertedText, plainText, htmlText, imageResolver, clipSummary)
+            pasteInBackground(original, from, removed, insertedText, plainText, htmlText, imageResolver,
+                clipSummary, extraImagePaths)
             return true
         }
         // Android may supply a different plain-text representation alongside semantic HTML.
@@ -391,9 +394,6 @@ class NotesViewModel(
         val plainAttempt = if (richImport == null) runCatching {
             NotePasteParser.parse(insertedText, null, imageResolver)
         } else null
-        if (clipboardMatches || htmlMatches) recordPaste(clipSummary, insertedText, htmlText,
-            richImport != null && usableHtml != null,
-            richImport ?: plainAttempt?.getOrNull().orEmpty())
         val imported = richImport ?: plainAttempt?.getOrNull()?.takeIf { it.isNotEmpty() } ?: run {
             android.util.Log.w("VirlinNotePaste", "Structured import failed: inserted=${insertedText.length} " +
                 "clipboardMatches=$clipboardMatches html=${usableHtml?.length ?: 0} " +
@@ -403,22 +403,28 @@ class NotesViewModel(
                 "The note could not import this paste's formatting. Its text was kept unchanged."))
             return false
         }
-        if (imported.size == 1 && imported[0].type == NoteDocBlockType.PARAGRAPH &&
-            imported[0].runs.isEmpty() && !insertedText.contains('\n')
+        // Separate clipboard image items (a diagram copied beside the text) join the paste.
+        val withIllustrations = NoteIllustrationPaste.enrich(usableHtml, imported, extraImagePaths)
+        if (clipboardMatches || htmlMatches) recordPaste(clipSummary, insertedText, htmlText,
+            richImport != null && usableHtml != null, withIllustrations)
+        if (withIllustrations.size == 1 && withIllustrations[0].type == NoteDocBlockType.PARAGRAPH &&
+            withIllustrations[0].runs.isEmpty() && !insertedText.contains('\n')
         ) return false
-        applyPastedBlocks(original.id, original.text, from, removed, imported)
+        applyPastedBlocks(original.id, original.text, from, removed, withIllustrations)
         return true
     }
 
     private fun pasteInBackground(original: NoteDocBlock, from: Int, removed: Int, insertedText: String,
         plainText: String, htmlText: String?, imageResolver: ((String) -> String?)?,
-        clipSummary: NotePasteReport.ClipMeta? = null) {
+        clipSummary: NotePasteReport.ClipMeta? = null,
+        extraImagePaths: List<String> = emptyList()) {
         ui = _state.value.copy(pasting = true)
         pasteJob = viewModelScope.launch {
             val formatted = withContext(pasteDispatcher) {
                 runCatching { formatLargePaste(insertedText, plainText, htmlText, imageResolver) }.getOrNull()
             }
-            val blocks = formatted ?: NotePasteSafety.plainParagraphs(insertedText)
+            val blocks = NoteIllustrationPaste.enrich(htmlText,
+                formatted ?: NotePasteSafety.plainParagraphs(insertedText), extraImagePaths)
             recordPaste(clipSummary, insertedText, htmlText,
                 formatted != null && htmlText != null && sameText(insertedText, plainText), blocks)
             ui = _state.value.copy(pasting = false)
@@ -889,6 +895,7 @@ class NotesViewModel(
             NoteTool.ALIGN_LEFT -> setAlign(NoteDocAlign.LEFT)
             NoteTool.ALIGN_CENTER -> setAlign(NoteDocAlign.CENTER)
             NoteTool.ALIGN_RIGHT -> setAlign(NoteDocAlign.RIGHT)
+            NoteTool.ALIGN_JUSTIFY -> setAlign(NoteDocAlign.JUSTIFY)
             NoteTool.BULLETS -> onListTool(NoteDocBlockType.BULLET)
             NoteTool.NUMBERING -> onListTool(NoteDocBlockType.NUMBERED)
             NoteTool.CHECKLIST -> toggleBlockType(NoteDocBlockType.CHECKLIST)
@@ -1085,6 +1092,7 @@ class NotesViewModel(
             when (textual.map { it.align }.distinct().singleOrNull()) {
                 NoteDocAlign.CENTER -> add(NoteTool.ALIGN_CENTER)
                 NoteDocAlign.RIGHT -> add(NoteTool.ALIGN_RIGHT)
+                NoteDocAlign.JUSTIFY -> add(NoteTool.ALIGN_JUSTIFY)
                 NoteDocAlign.LEFT -> add(NoteTool.ALIGN_LEFT)
                 null -> Unit
             }
@@ -1106,7 +1114,7 @@ class NotesViewModel(
             if (lines.isNotEmpty()) addAll(listOf(NoteTool.PARAGRAPH, NoteTool.BULLETS, NoteTool.NUMBERING,
                 NoteTool.CHECKLIST, NoteTool.QUOTE))
             if (textual.isNotEmpty()) addAll(listOf(NoteTool.ALIGN_LEFT, NoteTool.ALIGN_CENTER,
-                NoteTool.ALIGN_RIGHT, NoteTool.LINE_SPACING))
+                NoteTool.ALIGN_RIGHT, NoteTool.ALIGN_JUSTIFY, NoteTool.LINE_SPACING))
             if (text.isNotEmpty()) addAll(listOf(NoteTool.BOLD, NoteTool.ITALIC, NoteTool.UNDERLINE,
                 NoteTool.STRIKE, NoteTool.FONT, NoteTool.SIZE, NoteTool.TEXT_COLOR, NoteTool.HIGHLIGHT))
         }
@@ -1974,17 +1982,51 @@ class NotesViewModel(
 
     /** Places a selected image after the current block without storing a temporary content URI. */
     fun insertImage(imagePath: String) {
+        insertImages(listOf(imagePath))
+    }
+
+    /**
+     * Places one or more durable note images after the caret as a single undo step.
+     * Used by the image picker and by direct clipboard / IME image paste.
+     */
+    fun insertImages(imagePaths: List<String>) {
+        insertClipboardVisuals(imagePaths = imagePaths)
+    }
+
+    /**
+     * Places SVG drawings after the caret as CODE drawing blocks (rendered by [NoteSvgView]).
+     * Same storage shape as HTML/SVG paste — not bitmap files.
+     */
+    fun insertSvgDrawings(markups: List<String>) {
+        insertClipboardVisuals(svgMarkups = markups)
+    }
+
+    /**
+     * Raster images and/or SVG drawings from the clipboard / IME as one undo step.
+     */
+    fun insertClipboardVisuals(
+        imagePaths: List<String> = emptyList(),
+        svgMarkups: List<String> = emptyList(),
+    ) {
+        val paths = imagePaths.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val drawings = svgMarkups.mapNotNull { NoteIllustrationPaste.codeDrawingFromMarkup(it) }
+        if (paths.isEmpty() && drawings.isEmpty()) return
         pushUndo()
         val s = _state.value
         val (at, indent) = insertionPoint(s)
-        val image = newBlock(NoteDocBlockType.IMAGE).copy(imagePath = imagePath, indent = indent)
+        val images = paths.map { newBlock(NoteDocBlockType.IMAGE).copy(imagePath = it, indent = indent) }
+        val svgs = drawings.map {
+            newBlock(NoteDocBlockType.CODE).copy(text = it.text, mathMode = false, indent = indent)
+        }
         val following = newBlock().copy(indent = indent)
         val blocks = s.blocks.toMutableList()
         val insertion = at.coerceIn(0, blocks.size)
-        blocks.add(insertion, image)
-        blocks.add(insertion + 1, following)
+        val inserted = images + svgs
+        blocks.addAll(insertion, inserted)
+        blocks.add(insertion + inserted.size, following)
         ui = s.copy(blocks = blocks, focusedBlockId = following.id,
-            selection = TextRange.Zero, save = NoteSaveState.EDITED, dialog = null)
+            selection = TextRange.Zero, save = NoteSaveState.EDITED, dialog = null,
+            selectedImageId = null)
         scheduleSave()
     }
 
@@ -2369,6 +2411,7 @@ class NotesViewModel(
             when (block?.align) {
                 NoteDocAlign.CENTER -> add(NoteTool.ALIGN_CENTER)
                 NoteDocAlign.RIGHT -> add(NoteTool.ALIGN_RIGHT)
+                NoteDocAlign.JUSTIFY -> add(NoteTool.ALIGN_JUSTIFY)
                 else -> if (block != null) add(NoteTool.ALIGN_LEFT)
             }
             when (block?.type) {
@@ -2404,7 +2447,7 @@ class NotesViewModel(
                         NoteTool.PARAGRAPH, NoteTool.BULLETS, NoteTool.NUMBERING,
                         NoteTool.CHECKLIST, NoteTool.QUOTE, NoteTool.PROMPT,
                         NoteTool.INDENT, NoteTool.OUTDENT, NoteTool.LINE_SPACING,
-                        NoteTool.ALIGN_LEFT, NoteTool.ALIGN_CENTER, NoteTool.ALIGN_RIGHT,
+                        NoteTool.ALIGN_LEFT, NoteTool.ALIGN_CENTER, NoteTool.ALIGN_RIGHT, NoteTool.ALIGN_JUSTIFY,
                     ),
                 )
             }

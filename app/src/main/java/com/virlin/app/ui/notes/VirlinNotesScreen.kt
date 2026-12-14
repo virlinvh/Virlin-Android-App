@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.FormatAlignCenter
+import androidx.compose.material.icons.outlined.FormatAlignJustify
 import androidx.compose.material.icons.outlined.FormatAlignLeft
 import androidx.compose.material.icons.outlined.FormatAlignRight
 import androidx.compose.material.icons.outlined.FormatBold
@@ -96,7 +97,7 @@ private val Muted: Color @Composable get() = NotesMuted
 /** Intents only. The host editor must implement each enabled action on the current selection. */
 enum class NoteTool {
     UNDO, REDO, PARAGRAPH, FONT, SIZE, BOLD, ITALIC, UNDERLINE,
-    STRIKE, TEXT_COLOR, HIGHLIGHT, ALIGN_LEFT, ALIGN_CENTER, ALIGN_RIGHT,
+    STRIKE, TEXT_COLOR, HIGHLIGHT, ALIGN_LEFT, ALIGN_CENTER, ALIGN_RIGHT, ALIGN_JUSTIFY,
     BULLETS, NUMBERING, INDENT, OUTDENT, LINE_SPACING, LINK,
     QUOTE, PROMPT, CODE, FLASHCARD, SELECT_DOCUMENT, HEADING_FOLD, CHECKLIST, TABLE, DIVIDER, IMAGE, TOGGLE,
     DELETE, CHANGE_CASE, WORD_COUNT, YOUTUBE, AUDIO, TEXT_TO_AUDIO, ARRANGE_BLOCKS, RENAME, DUPLICATE, PRINT, EXPORT, FORMATTING,
@@ -303,6 +304,7 @@ private val toolSpecs = listOf(
     ToolSpec(NoteTool.ALIGN_LEFT, Icons.Outlined.FormatAlignLeft, groupStart = true),
     ToolSpec(NoteTool.ALIGN_CENTER, Icons.Outlined.FormatAlignCenter),
     ToolSpec(NoteTool.ALIGN_RIGHT, Icons.Outlined.FormatAlignRight),
+    ToolSpec(NoteTool.ALIGN_JUSTIFY, Icons.Outlined.FormatAlignJustify),
     ToolSpec(NoteTool.LINE_SPACING, Icons.Outlined.FormatLineSpacing),
     ToolSpec(NoteTool.BULLETS, Icons.AutoMirrored.Outlined.FormatListBulleted, groupStart = true),
     ToolSpec(NoteTool.NUMBERING, Icons.Outlined.FormatListNumbered),
@@ -375,6 +377,7 @@ fun NoteFormattingRail(
                     NoteTool.FORMATTING -> "Page formatting"
                     NoteTool.IMPORT -> "Import Word or Google Docs"
                     NoteTool.PASTE_FROM -> "Paste from ChatGPT, Gemini, Google Docs, Word, PDF and more"
+                    NoteTool.ALIGN_JUSTIFY -> "Justify"
                     else -> spec.tool.name.lowercase().replace('_', ' ')
                 }
                 val enabled = spec.tool in state.enabled

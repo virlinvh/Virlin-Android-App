@@ -376,7 +376,11 @@ object RichNoteAdapter {
         val (text, runs) = inlineText(container)
         return NoteDocBlock(id = id, type = type, text = text, runs = NoteRuns.normalize(runs, text.length),
             align = when (container.attr<String>("align")?.lowercase()) {
-                "center" -> NoteDocAlign.CENTER; "right" -> NoteDocAlign.RIGHT; else -> NoteDocAlign.LEFT },
+                "center" -> NoteDocAlign.CENTER
+                "right" -> NoteDocAlign.RIGHT
+                "justify" -> NoteDocAlign.JUSTIFY
+                else -> NoteDocAlign.LEFT
+            },
             indent = indent,
             lineSpacing = (container.attrNumber("spacing")?.toFloat() ?: 1f),
         )

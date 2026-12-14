@@ -12,7 +12,10 @@ internal object NoteClipboardImages {
     fun available(context: Context): Boolean {
         val description = context.getSystemService(ClipboardManager::class.java)
             ?.primaryClipDescription ?: return false
-        return (0 until description.mimeTypeCount).any { description.getMimeType(it).startsWith("image/") }
+        return (0 until description.mimeTypeCount).any {
+            val mime = description.getMimeType(it)
+            mime.startsWith("image/") || mime == "image/svg+xml" || mime == "image/svg"
+        }
     }
 
     fun uris(context: Context): List<Uri> {
