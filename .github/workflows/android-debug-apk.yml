@@ -41,6 +41,22 @@ jobs:
       - name: Set up Gradle (with cache)
         uses: gradle/actions/setup-gradle@v4
 
+      # One fixed debug signing key, so each test APK installs as an update instead of being
+      # refused. The key lives only in the repository secret VIRLIN_DEBUG_KEYSTORE_B64 (base64 of a
+      # standard debug.keystore: alias androiddebugkey, password android). Without the secret the
+      # build falls back to a fresh random debug key, as before.
+      - name: Use the fixed debug signing key
+        env:
+          VIRLIN_DEBUG_KEYSTORE_B64: ${{ secrets.VIRLIN_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$VIRLIN_DEBUG_KEYSTORE_B64" ]; then
+            mkdir -p "$HOME/.android"
+            echo "$VIRLIN_DEBUG_KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > "$HOME/.android/debug.keystore"
+            echo "Fixed debug signing key in use."
+          else
+            echo "No VIRLIN_DEBUG_KEYSTORE_B64 secret: using a fresh debug key (APK will not update over earlier builds)."
+          fi
+
       - name: Build debug APK
         run: |
           chmod +x ./gradlew
