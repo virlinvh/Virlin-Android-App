@@ -34,3 +34,12 @@ Private receiver/FileProvider scope, transactional writes and explicit Room migr
 Do not log task titles, note text, recording content or signing secrets to remote diagnostics. Any future telemetry needs an explicit privacy/consent design before integration. Store privacy/data-safety declarations and a public privacy-policy URL require owner review before publication.
 
 A source audit or passing tests cannot certify resistance to every attack or production-scale crash/ANR rates. Dependency advisories, real-device performance/accessibility and staged-release monitoring remain ongoing responsibilities.
+
+## Agent control (phase 1, read only) — 2026-12-22
+
+Off by default. When the user signs in under Apps → Settings → Connect AI agents and leaves the switch
+on, the phone uploads a summary (titles, states, timestamps, Inbox titles; never note text, files or link
+addresses) to the user's own Supabase project. Assistants connected through the Virlin MCP connector can
+read that summary only; they cannot change anything. Projects the user hides are never uploaded. The
+sign-in session is encrypted with an Android Keystore key and excluded from backups. Switching off
+removes the summary from the cloud; Sign out also removes the device record. Details: `AGENT_CONTROL.md`.

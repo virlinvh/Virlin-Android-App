@@ -323,6 +323,10 @@ transitions against `WorkStreamTransitions`, enforces the single-Focus invariant
 context and records events. `MockData` is display-only. See the `virlin-data-domain` skill.
 
 Do not add Supabase, authentication, cloud sync or remote AI unless explicitly requested.
+Exception, requested by the user on 2026-12-22: **agent control** (plan doc "Virlin agent control: backend and
+MCP plan"). Phase 1 is read only: Apps → Settings → Connect AI agents signs in to the user's own
+Supabase project with Google and uploads a summary that the Virlin MCP connector reads. Room stays the
+source of truth and the phone stays the only writer. See `docs/AGENT_CONTROL.md`.
 
 ---
 
