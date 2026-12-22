@@ -35,6 +35,8 @@ export interface Snapshot {
   device?: { model?: string; appVersion?: string }
   hiddenProjectCount?: number
   truncated?: boolean
+  /** True when the Current Focus is inside a project the user hid from assistants. */
+  focusHidden?: boolean
   focus: null | {
     itemId: string
     workStreamId?: string | null
@@ -275,6 +277,8 @@ export function renderOverview(s: Snapshot, now: Date, updatedAt: string): strin
         : ' (timer paused because Virlin is not on screen; it continues when the user opens Virlin).'))
     out.push(`  On this WorkStream today: ${duration(total.today)}; in total: ${duration(total.total)}.`)
     if (f.nextAction) out.push(`  Next: ${f.nextAction}`)
+  } else if (s.focusHidden) {
+    out.push('Current Focus: on something in a project the user hid from assistants.')
   } else {
     out.push('Current Focus: nothing is in Focus right now.')
   }
