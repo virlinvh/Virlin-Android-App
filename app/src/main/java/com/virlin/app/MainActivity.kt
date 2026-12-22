@@ -27,6 +27,9 @@ class MainActivity : ComponentActivity() {
         VirlinGraph.init(applicationContext)
         VirlinStartup.mark("VirlinGraph.init_DONE")
         com.virlin.app.platform.FocusAutoPause.install(applicationContext)
+        com.virlin.app.platform.agent.AgentLink.init(applicationContext)
+        com.virlin.app.platform.agent.AgentLink.installLifecycle()
+        com.virlin.app.platform.agent.AgentLink.handleCallback(intent?.data)
         NotificationNavigation.offer(intent)
         NoteDeepLinkNavigation.offer(intent)
 
@@ -100,6 +103,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        com.virlin.app.platform.agent.AgentLink.handleCallback(intent.data)
         NotificationNavigation.offer(intent)
         NoteDeepLinkNavigation.offer(intent)
     }

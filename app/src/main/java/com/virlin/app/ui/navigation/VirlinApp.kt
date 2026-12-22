@@ -383,7 +383,15 @@ fun VirlinApp(agentViewModel: VirlinAgentViewModel = viewModel()) {
                                 launchSingleTop = true
                             }
                         },
+                        onOpenAgents = {
+                            navController.navigate(com.virlin.app.ui.apps.ConnectAgentsRoute) {
+                                launchSingleTop = true
+                            }
+                        },
                     )
+                }
+                composable(com.virlin.app.ui.apps.ConnectAgentsRoute) {
+                    com.virlin.app.ui.apps.ConnectAgentsScreen(onBack = { navController.popBackStack() })
                 }
                 composable(com.virlin.app.ui.apps.AppsCustomizationRoute) {
                     com.virlin.app.ui.apps.AppsCustomizationScreen(

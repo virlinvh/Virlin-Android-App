@@ -64,11 +64,12 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # Keeps ONLY the newest main-branch APK on the builds-only branch "apk-latest".
+      # Keeps ONLY the newest APK (main or the agent test branch) on the builds-only branch "apk-latest".
       # Each run replaces that branch with a single fresh commit, so old APKs are not kept
       # and the repository does not grow with every build. No other branch is touched.
       - name: Save newest APK to the apk-latest branch
-        if: github.ref == 'refs/heads/main'
+        # main, plus the agent-control test branch so its test APKs can be handed over before merging.
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/project-thread-0penpk'
         env:
           GH_TOKEN: ${{ github.token }}
           APK_PATH: ${{ steps.apk.outputs.path }}
@@ -84,3 +85,9 @@ jobs:
               -c user.email="41898099+github-actions[bot]@users.noreply.github.com" \
               commit -q -m "Debug APK for ${GITHUB_SHA::7}"
           git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" apk-latest
+
+      # Agent control (phase 1): run the new focused unit tests after the APK is saved, so a test
+      # failure never blocks handing over the build. Limited to the agent tests on purpose.
+      - name: Agent link unit tests
+        if: github.ref == 'refs/heads/claude/project-thread-0penpk'
+        run: ./gradlew :app:testDebugUnitTest --tests 'com.virlin.app.platform.agent.*' --stacktrace
