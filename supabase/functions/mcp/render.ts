@@ -35,6 +35,8 @@ export interface Snapshot {
   device?: { model?: string; appVersion?: string }
   hiddenProjectCount?: number
   truncated?: boolean
+  /** True when Virlin was on screen when this summary was made (phase 2). */
+  appOnScreen?: boolean
   /** True when the Current Focus is inside a project the user hid from assistants. */
   focusHidden?: boolean
   focus: null | {
@@ -124,6 +126,11 @@ function clock(iso: string | null | undefined, s: Snapshot, now: Date): string {
   if (k === yesterday) return `yesterday ${time}`
   const date = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' }).format(d)
   return `${date}, ${time}`
+}
+
+/** A time in the phone's time zone, e.g. "3:15 PM" or "tomorrow 9:00 AM". */
+export function clockTime(iso: string | null | undefined, s: Snapshot | null, now: Date): string {
+  return clock(iso, s ?? ({ timeZone: 'UTC' } as Snapshot), now)
 }
 
 function secondsSince(iso: string | null | undefined, now: Date): number {
@@ -274,6 +281,7 @@ export function renderOverview(s: Snapshot, now: Date, updatedAt: string): strin
     out.push(`Current Focus: ${where}${task} [${f.itemId}]`)
     out.push(`  This Focus period: ${duration(period)}` +
       (f.openPieceStartedAt ? ' and counting (Virlin is open on the phone).'
+        : s.appOnScreen ? ' (timer paused; it stays the Current Focus until it is resumed).'
         : ' (timer paused because Virlin is not on screen; it continues when the user opens Virlin).'))
     out.push(`  On this WorkStream today: ${duration(total.today)}; in total: ${duration(total.total)}.`)
     if (f.nextAction) out.push(`  Next: ${f.nextAction}`)

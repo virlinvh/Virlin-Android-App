@@ -84,8 +84,8 @@ jobs:
       # Each run replaces that branch with a single fresh commit, so old APKs are not kept
       # and the repository does not grow with every build. No other branch is touched.
       - name: Save newest APK to the apk-latest branch
-        # main, plus the agent-control test branch so its test APKs can be handed over before merging.
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/project-thread-0penpk'
+        # main, plus the agent-control test branches so their test APKs can be handed over before merging.
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/project-thread-0penpk' || github.ref == 'refs/heads/claude/project-thread-6nm229'
         env:
           GH_TOKEN: ${{ github.token }}
           APK_PATH: ${{ steps.apk.outputs.path }}
@@ -102,8 +102,8 @@ jobs:
               commit -q -m "Debug APK for ${GITHUB_SHA::7}"
           git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" apk-latest
 
-      # Agent control (phase 1): run the new focused unit tests after the APK is saved, so a test
-      # failure never blocks handing over the build. Limited to the agent tests on purpose.
+      # Agent control: run the focused unit tests after the APK is saved, so a test failure never
+      # blocks handing over the build. Limited to the agent and command tests on purpose.
       - name: Agent link unit tests
-        if: github.ref == 'refs/heads/claude/project-thread-0penpk'
-        run: ./gradlew :app:testDebugUnitTest --tests 'com.virlin.app.platform.agent.*' --stacktrace
+        if: github.ref == 'refs/heads/claude/project-thread-0penpk' || github.ref == 'refs/heads/claude/project-thread-6nm229'
+        run: ./gradlew :app:testDebugUnitTest --tests 'com.virlin.app.platform.agent.*' --tests 'com.virlin.app.command.*' --stacktrace

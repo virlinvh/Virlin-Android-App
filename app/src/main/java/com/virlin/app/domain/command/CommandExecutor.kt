@@ -67,6 +67,23 @@ class CommandExecutor(
         is ResolvedCommand.CompleteTask -> map(actions.completeTask(c.taskId), c) { "${it.title} completed" }
         is ResolvedCommand.CancelTask -> map(actions.cancelTask(c.taskId), c) { "${it.title} cancelled" }
         is ResolvedCommand.CompleteStream -> map(actions.completeStream(c.streamId), c) { "${it.title} completed" }
+        is ResolvedCommand.StartTimer -> startTimer(c)
+        is ResolvedCommand.PauseTimer -> when (val r = actions.suspendFocusClock()) {
+            is ActionResult.Success -> if (r.value != null) CommandResult.Executed("Paused the timer on ${c.title} · it stays your Current Focus", c.preview)
+                else CommandResult.Rejected("The timer on ${c.title} is already paused")
+            else -> map(r, c) { "" }
+        }
+        is ResolvedCommand.ResumeTimer -> when (val r = actions.resumePausedFocus()) {
+            is ActionResult.Success -> if (r.value) CommandResult.Executed("Resumed the timer on ${c.title}", c.preview)
+                else CommandResult.Rejected("The timer on ${c.title} is already running")
+            else -> map(r, c) { "" }
+        }
+        is ResolvedCommand.StopTimer -> withTime(c.returnAt) { at -> map(actions.leaveFocus(c.itemId, at), c) {
+            "Stopped the timer on ${c.title} · it is Ready" + (c.returnAt?.let { t -> ", back ${label(t)}" } ?: "") } }
+        is ResolvedCommand.PauseAllTimers -> map(actions.pauseAllTimers(c.projectId), c) { n ->
+            if (n == 0) "No timers were running" else "Paused $n ${if (n == 1) "timer" else "timers"} · time saved" }
+        is ResolvedCommand.ResumeAllTimers -> map(actions.resumeAllTimers(c.projectId), c) { n ->
+            if (n == 0) "No timers paused with pause-all to resume" else "Resumed $n ${if (n == 1) "timer" else "timers"}" }
 
         is ResolvedCommand.CreateProject -> map(actions.createProject(CreateProject(title = c.title)), c) { "Created project · ${it.title}" }
         is ResolvedCommand.CreateWorkStream -> map(actions.createWorkStream(CreateWorkStream(title = c.title, projectId = c.projectId, executionPreference = c.mode.toPreference())), c) { "Created WorkStream · ${it.title}" }
@@ -93,6 +110,21 @@ class CommandExecutor(
         val displaced = focused.value.displaced?.let { d -> " · ${d.title} set aside" } ?: ""
         val taskId = c.activeTaskId ?: return CommandResult.Executed("Focused $title$displaced", c.preview)
         return map(actions.setActiveTask(c.streamId, taskId), c) { "Focused $title · now on ${c.preview.fields.lastOrNull()?.value ?: "task"}$displaced" }
+    }
+    /**
+     * START a timer through the same actions the hierarchy screens use: a Task → `startFocus`; a
+     * WorkStream → its open current task, else its next open task, else the WorkStream itself.
+     */
+    private suspend fun startTimer(c: ResolvedCommand.StartTimer): CommandResult {
+        val itemId = if (!c.isStream) c.workItemId else {
+            val ws = repository.getStream(c.workItemId) ?: return CommandResult.Rejected("That WorkStream no longer exists", stale = true)
+            ws.activeTaskId?.let { id -> repository.getTask(id)?.takeIf { !it.status.isTerminal }?.id }
+                ?: (actions.nextTaskCandidate(ws.id) as? ActionResult.Success)?.value?.id
+        }
+        if (itemId == null) return map(actions.focusStream(c.workItemId), c) { o ->
+            "Started the timer on ${o.focused.title}" + (o.displaced?.let { d -> " · ${d.title} set aside" } ?: "") }
+        return map(actions.startFocus(itemId), c) { o ->
+            "Started the timer on ${o.target.workItem.title}" + (o.displaced?.takeIf { it.id != o.focused.id }?.let { d -> " · ${d.title} set aside" } ?: "") }
     }
     /** Leave a named FOCUS stream (optional HUMAN return); a named Task is set as the position being left first, so the snapshot keeps it. */
     private suspend fun leave(c: ResolvedCommand.LeaveStream): CommandResult {

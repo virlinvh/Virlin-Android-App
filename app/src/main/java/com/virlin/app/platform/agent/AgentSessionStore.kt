@@ -87,6 +87,18 @@ internal class AgentSessionStore(context: Context) {
         get() = prefs.getLong(KEY_LAST_UPLOAD, 0L)
         set(value) { prefs.edit().putLong(KEY_LAST_UPLOAD, value).apply() }
 
+    var controlEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CONTROL, true)
+        set(value) { prefs.edit().putBoolean(KEY_CONTROL, value).apply() }
+
+    var lastCommand: String?
+        get() = prefs.getString(KEY_LAST_COMMAND, null)
+        set(value) { prefs.edit().apply { if (value == null) remove(KEY_LAST_COMMAND) else putString(KEY_LAST_COMMAND, value.take(200)) }.apply() }
+
+    var lastCommandAtMillis: Long
+        get() = prefs.getLong(KEY_LAST_COMMAND_AT, 0L)
+        set(value) { prefs.edit().putLong(KEY_LAST_COMMAND_AT, value).apply() }
+
     var lastError: String?
         get() = prefs.getString(KEY_LAST_ERROR, null)
         set(value) { prefs.edit().apply { if (value == null) remove(KEY_LAST_ERROR) else putString(KEY_LAST_ERROR, value) }.apply() }
@@ -137,5 +149,8 @@ internal class AgentSessionStore(context: Context) {
         private const val KEY_DEVICE = "device_key"
         private const val KEY_LAST_UPLOAD = "last_upload_at"
         private const val KEY_LAST_ERROR = "last_error"
+        private const val KEY_CONTROL = "control_enabled"
+        private const val KEY_LAST_COMMAND = "last_command"
+        private const val KEY_LAST_COMMAND_AT = "last_command_at"
     }
 }

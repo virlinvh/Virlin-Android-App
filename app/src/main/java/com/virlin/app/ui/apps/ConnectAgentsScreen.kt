@@ -62,7 +62,8 @@ private val Muted = Color(0xFF565D59)
 private val Danger = Color(0xFF9B2C2C)
 
 /**
- * Settings page for letting assistants such as Claude read the user's Virlin day (phase 1).
+ * Settings page for letting assistants such as Claude read the user's Virlin day (phase 1) and
+ * control its timers while Virlin is open (phase 2).
  * Only reads state from [AgentLink]; every change goes through AgentLink's functions.
  */
 @Composable
@@ -87,7 +88,7 @@ fun ConnectAgentsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         }
         Text(
             "Let Claude read your Virlin day, so you can ask \"what's on my plate?\" or \"how long have I " +
-                "been on a project?\". Assistants can only read for now; they cannot change anything.",
+                "been on a project?\". You can also let it start, pause, resume and stop your timers while Virlin is open.",
             color = Muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
         )
         Spacer(Modifier.height(16.dp))
@@ -133,6 +134,27 @@ fun ConnectAgentsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(onClick = { AgentLink.refreshNow() }, modifier = Modifier.fillMaxWidth()) {
                         Text("Update summary now", color = Ink)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .semantics { contentDescription = "Let assistants control my timers" }
+                            .clickable(role = Role.Switch) { AgentLink.setControlEnabled(!state.controlEnabled) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Let assistants control my timers", color = Ink, fontSize = 16.sp)
+                            Text(
+                                if (state.controlEnabled) "On. Start, pause, resume and stop work while Virlin is open on this phone. A request waits up to 15 minutes, then it is dropped."
+                                else "Off. Assistants can only read.",
+                                color = Muted, fontSize = 13.sp,
+                            )
+                        }
+                        Switch(checked = state.controlEnabled, onCheckedChange = { AgentLink.setControlEnabled(it) })
+                    }
+                    state.lastCommand?.let { last ->
+                        Spacer(Modifier.height(6.dp))
+                        Text("Last request: $last (${ago(now.longValue - state.lastCommandAtMillis)})", color = Muted, fontSize = 13.sp)
                     }
                 }
             }

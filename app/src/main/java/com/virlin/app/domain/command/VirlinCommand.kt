@@ -78,6 +78,21 @@ sealed interface VirlinCommand {
          * matching → typed clarification. Projects are never completion candidates.
          */
         data class Complete(val target: TargetRef) : Control
+
+        // ---- Timers (agent control phase 2). Each maps to ONE existing action; the Focus item is
+        // read from the execution view, so a focused Task (independent task execution) counts.
+        /** Start the Focus timer on a Task, or on a WorkStream (its current task, else its next open task). Displaces any other Focus the usual way. */
+        data class StartTimer(val target: TargetRef) : Control
+        /** Pause the Current Focus timer; the item stays Current Focus (the Leave chooser's Pause). */
+        data object PauseTimer : Control
+        /** Continue a paused Current Focus timer. */
+        data object ResumeTimer : Control
+        /** Stop the Current Focus timer: LEAVE to Ready, or with a HUMAN return time. Never PROCESSING. */
+        data class StopTimer(val returnAt: TemporalIntent? = null) : Control
+        /** Pause every live human and external timer (optionally one Project), like the Now pause-all button. */
+        data class PauseAllTimers(val project: TargetRef? = null) : Control
+        /** Resume the timers that pause-all paused (optionally one Project). */
+        data class ResumeAllTimers(val project: TargetRef? = null) : Control
     }
 
     // ================================================================ NAVIGATE (inspection, no state change)

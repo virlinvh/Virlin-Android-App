@@ -28,13 +28,14 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
 /**
- * "Connect AI agents" (phase 1: read only).
+ * "Connect AI agents" (phase 1 read, phase 2 timers).
  *
  * Signs the phone in to the user's own Supabase project with Google, and keeps one summary row
  * up to date there so an assistant connected through the Virlin MCP connector can answer "what's
  * on my plate?". It only READS Virlin state (through the repository's flows) and never writes to
- * Room; assistants cannot change anything in this phase. Off by default; nothing leaves the phone
- * until the user signs in and the switch is on.
+ * Room itself. Phase 2: while Virlin is on screen, [AgentCommandRelay] picks up timer commands
+ * an assistant queued and runs them through Virlin's own command engine. Off by default; nothing
+ * leaves the phone until the user signs in and the switch is on.
  */
 object AgentLink : DefaultLifecycleObserver {
     data class State(
@@ -45,6 +46,11 @@ object AgentLink : DefaultLifecycleObserver {
         val lastUploadAtMillis: Long = 0L,
         val error: String? = null,
         val hiddenProjectIds: Set<String> = emptySet(),
+        /** Phase 2: assistants may control timers while Virlin is open. On by default once connected. */
+        val controlEnabled: Boolean = true,
+        /** The last command an assistant ran on this phone, e.g. "Claude · Paused 2 timers". */
+        val lastCommand: String? = null,
+        val lastCommandAtMillis: Long = 0L,
     )
 
     private const val TAG = "AgentLink"
@@ -54,6 +60,7 @@ object AgentLink : DefaultLifecycleObserver {
     private val sessionMutex = Mutex()
     private val uploadMutex = Mutex()
     private var watcher: Job? = null
+    @Volatile private var foreground = false
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
@@ -72,6 +79,9 @@ object AgentLink : DefaultLifecycleObserver {
             lastUploadAtMillis = s.lastUploadAtMillis,
             error = s.lastError,
             hiddenProjectIds = s.hiddenProjectIds,
+            controlEnabled = s.controlEnabled,
+            lastCommand = s.lastCommand,
+            lastCommandAtMillis = s.lastCommandAtMillis,
         )
     }
 
@@ -82,13 +92,17 @@ object AgentLink : DefaultLifecycleObserver {
     }
 
     override fun onStart(owner: LifecycleOwner) {
+        foreground = true
         if (_state.value.enabled) {
             startWatching()
             scope.launch { uploadNow() }
         }
+        syncRelay()
     }
 
     override fun onStop(owner: LifecycleOwner) {
+        foreground = false
+        AgentCommandRelay.stop()
         // Leaving Virlin pauses the Focus timer (FocusAutoPause); publish that a moment later.
         if (_state.value.enabled) context?.let { AgentSnapshotWorker.enqueueSoon(it) }
         watcher?.cancel()
@@ -131,6 +145,7 @@ object AgentLink : DefaultLifecycleObserver {
                 registerDevice()
                 startWatching()
                 uploadNow()
+                syncRelay()
                 context?.let { AgentSnapshotWorker.schedulePeriodic(it) }
             } catch (e: Exception) {
                 Log.w(TAG, "sign-in failed", e)
@@ -153,7 +168,9 @@ object AgentLink : DefaultLifecycleObserver {
                 startWatching()
                 uploadNow()
                 context?.let { AgentSnapshotWorker.schedulePeriodic(it) }
+                syncRelay()
             } else {
+                AgentCommandRelay.stop()
                 watcher?.cancel(); watcher = null
                 context?.let { AgentSnapshotWorker.cancelAll(it) }
                 runCatching { deleteSummary() }.onFailure { setError("Couldn't remove the summary from the cloud: ${it.message}") }
@@ -174,6 +191,7 @@ object AgentLink : DefaultLifecycleObserver {
         val s = store ?: return
         scope.launch {
             _state.value = _state.value.copy(busy = true)
+            AgentCommandRelay.stop()
             watcher?.cancel(); watcher = null
             context?.let { AgentSnapshotWorker.cancelAll(it) }
             runCatching { deleteSummary() }
@@ -185,8 +203,38 @@ object AgentLink : DefaultLifecycleObserver {
             s.clearSession()
             s.enabled = false
             s.lastError = null
-            _state.value = State(hiddenProjectIds = s.hiddenProjectIds)
+            _state.value = State(hiddenProjectIds = s.hiddenProjectIds, controlEnabled = s.controlEnabled)
         }
+    }
+
+    /** Phase 2 switch: let assistants control timers while Virlin is open. Off stops it at once. */
+    fun setControlEnabled(on: Boolean) {
+        val s = store ?: return
+        s.controlEnabled = on
+        _state.value = _state.value.copy(controlEnabled = on)
+        syncRelay()
+    }
+
+    /** Runs the command relay only while Virlin is on screen, signed in, sharing on and control on. */
+    private fun syncRelay() {
+        val st = _state.value
+        if (foreground && st.signedIn && st.enabled && st.controlEnabled) AgentCommandRelay.start() else AgentCommandRelay.stop()
+    }
+
+    /** A token for the relay, or null when assistants may not control Virlin right now. */
+    internal suspend fun controlToken(): String? {
+        val st = _state.value
+        if (!st.signedIn || !st.enabled || !st.controlEnabled || store == null) return null
+        return validToken()
+    }
+
+    internal val deviceKey: String? get() = store?.deviceKey
+
+    /** Shown on the Connect AI agents page so the user can see what an assistant did. */
+    internal fun noteRemoteCommand(text: String) {
+        val now = System.currentTimeMillis()
+        store?.let { it.lastCommand = text; it.lastCommandAtMillis = now }
+        _state.value = _state.value.copy(lastCommand = text, lastCommandAtMillis = now)
     }
 
     fun refreshNow() {
@@ -226,6 +274,7 @@ object AgentLink : DefaultLifecycleObserver {
                 zone = VirlinGraph.zone,
                 deviceModel = Build.MODEL ?: "Android phone",
                 appVersion = BuildConfig.VERSION_NAME,
+                appOnScreen = foreground,
             ))
             val session = s.loadSession() ?: throw AgentCloudException("Signed out.")
             val body = JSONObject()
@@ -291,7 +340,8 @@ object AgentLink : DefaultLifecycleObserver {
             if (e.cause == null) {
                 // The server refused the refresh token: this sign-in is over.
                 s.clearSession(); s.enabled = false
-                _state.value = State(hiddenProjectIds = s.hiddenProjectIds, error = "Please sign in again.")
+                _state.value = State(hiddenProjectIds = s.hiddenProjectIds, controlEnabled = s.controlEnabled, error = "Please sign in again.")
+                AgentCommandRelay.stop()
             }
             throw e
         }

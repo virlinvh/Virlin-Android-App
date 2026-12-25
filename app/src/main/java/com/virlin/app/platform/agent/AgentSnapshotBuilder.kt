@@ -48,6 +48,8 @@ object AgentSnapshotBuilder {
         val zone: ZoneId,
         val deviceModel: String,
         val appVersion: String,
+        /** Phase 2: Virlin is on screen, so a Focus with no running session was paused on purpose. */
+        val appOnScreen: Boolean = false,
     )
 
     fun build(input: Input): JSONObject {
@@ -72,6 +74,7 @@ object AgentSnapshotBuilder {
             .put("timeZone", input.zone.id)
             .put("device", JSONObject().put("model", input.deviceModel).put("appVersion", input.appVersion))
             .put("hiddenProjectCount", input.projects.count { it.id in hidden })
+            .put("appOnScreen", input.appOnScreen)
 
         // ---- attention queues (what Now shows)
         val items = if (input.taskExecutionEnabled) executionItems(input.streams, input.tasks) else input.streams

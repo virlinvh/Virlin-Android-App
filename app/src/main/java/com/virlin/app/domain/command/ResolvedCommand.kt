@@ -45,6 +45,14 @@ sealed interface ResolvedCommand {
     data class CompleteTask(val taskId: String, override val preview: CommandPreview) : Control
     data class CancelTask(val taskId: String, override val preview: CommandPreview) : Control { override val requiresConfirmation get() = true }
     data class CompleteStream(val streamId: String, override val preview: CommandPreview) : Control { override val requiresConfirmation get() = true }
+    /** Timers (agent control phase 2). [workItemId] is a Task id, or a WorkStream id when [isStream]. */
+    data class StartTimer(val workItemId: String, val isStream: Boolean, val title: String, override val preview: CommandPreview) : Control
+    /** [itemId]: the Current Focus item (a Task id under independent task execution, else a WorkStream id). */
+    data class PauseTimer(val itemId: String, val title: String, override val preview: CommandPreview) : Control
+    data class ResumeTimer(val itemId: String, val title: String, override val preview: CommandPreview) : Control
+    data class StopTimer(val itemId: String, val title: String, val returnAt: TemporalIntent?, override val preview: CommandPreview) : Control
+    data class PauseAllTimers(val projectId: String?, override val preview: CommandPreview) : Control
+    data class ResumeAllTimers(val projectId: String?, override val preview: CommandPreview) : Control
 
     sealed interface Create : ResolvedCommand
     data class CreateProject(val title: String, override val preview: CommandPreview) : Create

@@ -138,6 +138,33 @@ class CommandResolver(
             is Found -> h.value.task?.let { t -> ready(ResolvedCommand.CompleteTask(t.id, taskPreview("Complete task", t, s))) }
                 ?: h.value.stream!!.let { ws -> ready(ResolvedCommand.CompleteStream(ws.id, preview("Complete WorkStream", ws, s))) }
         }
+        // ---- Timers (agent control phase 2)
+        is VirlinCommand.Control.StartTimer -> {
+            // A bare id (from a read tool) is accepted as well as a name or a chosen candidate.
+            val target = (c.target as? TargetRef.Named)?.name?.trim()?.let { id -> if (pool(StreamOrTask, s).any { it.id == id }) TargetRef.ById(id) else null } ?: c.target
+            when (val h = named(target, StreamOrTask, "Start", s) { VirlinCommand.Control.StartTimer(it) }) {
+                is Ask -> h.resolution
+                is Found -> startTimer(h.value, s)
+            }
+        }
+        VirlinCommand.Control.PauseTimer -> focusItem(s)?.let { item ->
+            ready(ResolvedCommand.PauseTimer(item.id, item.title, itemPreview("Pause timer", item, s))) } ?: nothingInFocus("pause")
+        VirlinCommand.Control.ResumeTimer -> focusItem(s)?.let { item ->
+            ready(ResolvedCommand.ResumeTimer(item.id, item.title, itemPreview("Resume timer", item, s))) }
+            ?: CommandResolution.Rejected("Nothing is in Focus right now. Timers paused all at once come back with resume all timers.")
+        is VirlinCommand.Control.StopTimer -> temporal(c.returnAt) ?: focusItem(s)?.let { item ->
+            ready(ResolvedCommand.StopTimer(item.id, item.title, c.returnAt, itemPreview("Stop timer", item, s, c.returnAt?.let { timeField("Back", it) } ?: Field("Reminder", "none")))) }
+            ?: nothingInFocus("stop")
+        is VirlinCommand.Control.PauseAllTimers -> when (val p = c.project?.let { project(it, s) { id -> VirlinCommand.Control.PauseAllTimers(TargetRef.ById(id)) } }) {
+            is Ask -> p.resolution
+            else -> { val project = (p as? Found)?.value
+                ready(ResolvedCommand.PauseAllTimers(project?.id, CommandPreview("Pause all timers", listOf(Field("Project", project?.title ?: "All projects"))))) }
+        }
+        is VirlinCommand.Control.ResumeAllTimers -> when (val p = c.project?.let { project(it, s) { id -> VirlinCommand.Control.ResumeAllTimers(TargetRef.ById(id)) } }) {
+            is Ask -> p.resolution
+            else -> { val project = (p as? Found)?.value
+                ready(ResolvedCommand.ResumeAllTimers(project?.id, CommandPreview("Resume all timers", listOf(Field("Project", project?.title ?: "All projects"))))) }
+        }
     }
 
     /** Named WorkStream-or-Task target → the OWNING WorkStream (+ the Task, when one located it). */
@@ -166,6 +193,41 @@ class CommandResolver(
             ready(ResolvedCommand.DeferReturn(ws.id, at, preview(if (ws.snoozeReason == com.virlin.app.domain.model.SnoozeReason.EXTERNAL_RESULT_READY) "Result ready · remind later" else "Remind", ws, s, timeField("Back", at))))
         ws.state == WorkStreamState.PROCESSING || ws.state == WorkStreamState.CHECK -> ready(ResolvedCommand.StillRunning(ws.id, at, preview("Check", ws, s, timeField("Check", at))))
         else -> CommandResolution.Rejected("${ws.title} is ${ws.state.name.lowercase()} — there's no safe reminder for that; unblock or focus it first")
+    }
+
+    /**
+     * The item whose Focus timer is live or paused: under independent task execution the focused
+     * Task (as its execution item), else the WorkStream in FOCUS. One at most (single-Focus rule).
+     */
+    private fun focusItem(s: Snapshot): WorkStream? {
+        val items = if (repository.taskExecutionEnabled) com.virlin.app.domain.model.executionItems(s.streams, s.tasks) else s.streams
+        return items.firstOrNull { it.state == WorkStreamState.FOCUS }
+    }
+    private fun nothingInFocus(verb: String) = CommandResolution.Rejected("Nothing is in Focus right now, so there is no timer to $verb.")
+    /** Preview for an execution item: a Task names its WorkStream; a WorkStream names its Project. */
+    private fun itemPreview(title: String, item: WorkStream, s: Snapshot, vararg extra: Field): CommandPreview {
+        val task = s.tasks.firstOrNull { it.id == item.id } ?: return preview(title, item, s, *extra)
+        return CommandPreview(title, listOfNotNull(Field("Task", task.title),
+            task.workStreamId?.let { id -> s.streams.firstOrNull { it.id == id }?.title }?.let { Field("WorkStream", it) }) + extra)
+    }
+    /**
+     * START a timer. A Task starts on itself; under independent task execution a Task with open
+     * subtasks is a container, so the user picks one of its subtasks (the same rule as the
+     * hierarchy screens). A WorkStream starts on its current task or next open task at execution.
+     */
+    private fun startTimer(h: Hit, s: Snapshot): CommandResolution = when (h.kind) {
+        EntityKind.TASK -> {
+            val t = h.task!!
+            val children = s.tasks.filter { it.parentTaskId == t.id && !it.status.isTerminal }
+            val container = repository.taskExecutionEnabled && s.tasks.any { it.parentTaskId == t.id }
+            if (container && children.isEmpty()) CommandResolution.Rejected("${t.title} has no open subtasks to start.")
+            else if (container) clarify("${t.title} has subtasks. Which one should the timer run on?", Clarification.Kind.AMBIGUOUS_TARGET,
+                    children.map { taskCandidate(it, s).copy(value = "task:${it.id}", kind = EntityKind.TASK.label) },
+                    { v -> VirlinCommand.Control.StartTimer(entityOf(v) ?: TargetRef.ById(v)) })
+            else ready(ResolvedCommand.StartTimer(t.id, isStream = false, title = t.title, preview = taskPreview("Start timer", t, s)))
+        }
+        EntityKind.WORKSTREAM -> ready(ResolvedCommand.StartTimer(h.id, isStream = true, title = h.title, preview = preview("Start timer", h.stream!!, s)))
+        EntityKind.PROJECT -> CommandResolution.Rejected("\"${h.title}\" is a Project. Name one of its tasks or WorkStreams to start a timer.")
     }
 
     /** Focus / Resume aliases over a named target: a WorkStream focuses; a Task focuses its owning WorkStream and becomes its current task. */
