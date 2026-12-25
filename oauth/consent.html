@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Allow an assistant to read Virlin</title>
+<style>
+  :root { color-scheme: light; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #F9F8F5; color: #192019; }
+  main { max-width: 440px; margin: 0 auto; padding: 40px 22px; }
+  h1 { font-size: 24px; margin: 0 0 8px; }
+  p { line-height: 1.5; color: #3a423d; }
+  .card { background: #fff; border-radius: 18px; padding: 18px; margin: 18px 0; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .muted { color: #565D59; font-size: 14px; }
+  ul { padding-left: 20px; line-height: 1.6; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 14px; padding: 14px 18px; width: 100%; margin-top: 10px; cursor: pointer; }
+  .primary { background: #192019; color: #fff; }
+  .secondary { background: #ECEBE6; color: #192019; }
+  .error { color: #9b2c2c; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Virlin</h1>
+  <p id="status">Loading…</p>
+
+  <section id="signin" hidden>
+    <div class="card">
+      <p>An assistant wants to read your Virlin day. Sign in with the same Google account you use in the Virlin app.</p>
+      <button class="primary" id="google">Continue with Google</button>
+    </div>
+  </section>
+
+  <section id="consent" hidden>
+    <div class="card">
+      <p><strong id="client"></strong> wants to read your Virlin summary.</p>
+      <p class="muted">It will be able to see:</p>
+      <ul>
+        <li>your Current Focus and its timer</li>
+        <li>Needs You, Working For You and When You're Free</li>
+        <li>project, WorkStream and task names, states and times</li>
+        <li>Inbox titles</li>
+      </ul>
+      <p class="muted">It cannot change anything in Virlin. Projects you hide in the app stay hidden.</p>
+      <p class="muted">Signed in as <span id="email"></span>. Returning to <span id="redirect"></span>.</p>
+      <button class="primary" id="approve">Allow</button>
+      <button class="secondary" id="deny">Deny</button>
+    </div>
+  </section>
+
+  <section id="done" hidden>
+    <div class="card"><p id="doneText"></p></div>
+  </section>
+</main>
+
+<script type="module">
+  import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.121.0'
+
+  // Public values only: the project address and its publishable key. Row-level security protects the data.
+  const SUPABASE_URL = 'https://cfpxsuwkohrtzyohqkby.supabase.co'
+  const PUBLISHABLE_KEY = 'sb_publishable_UygtslFk96k121ZUyCcHtg_iQi6qMZV'
+
+  const supabase = createClient(SUPABASE_URL, PUBLISHABLE_KEY, {
+    auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true },
+  })
+  const $ = (id) => document.getElementById(id)
+  const show = (id) => { for (const s of ['signin', 'consent', 'done']) $(s).hidden = s !== id }
+  const status = (t, isError = false) => { $('status').textContent = t; $('status').className = isError ? 'error' : '' }
+
+  const params = new URLSearchParams(location.search)
+  const authorizationId = params.get('authorization_id') || sessionStorage.getItem('virlin_authorization_id')
+  if (authorizationId) sessionStorage.setItem('virlin_authorization_id', authorizationId)
+
+  async function main() {
+    if (!authorizationId) {
+      status('This page opens when an assistant such as Claude asks to connect to Virlin. Start from the assistant\'s connector settings.')
+      return
+    }
+    const { data: { session } } = await supabase.auth.getSession()
+    if (!session) {
+      status('Sign in to continue.')
+      show('signin')
+      $('google').onclick = async () => {
+        const back = new URL(location.href)
+        back.search = '?authorization_id=' + encodeURIComponent(authorizationId)
+        const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: back.toString() } })
+        if (error) status('Google sign-in could not start: ' + error.message, true)
+      }
+      return
+    }
+    const { data, error } = await supabase.auth.oauth.getAuthorizationDetails(authorizationId)
+    if (error) {
+      status('This request has expired or was already answered. Start again from the assistant. (' + error.message + ')', true)
+      sessionStorage.removeItem('virlin_authorization_id')
+      return
+    }
+    if (!data.authorization_id) {
+      // Already approved before: Supabase hands back the address to return to.
+      sessionStorage.removeItem('virlin_authorization_id')
+      location.replace(data.redirect_url)
+      return
+    }
+    status('Check who is asking before you allow it.')
+    $('client').textContent = data.client?.name || data.client?.client_name || 'An assistant'
+    $('email').textContent = data.user?.email || session.user.email || ''
+    try { $('redirect').textContent = new URL(data.redirect_uri).host } catch { $('redirect').textContent = data.redirect_uri }
+    show('consent')
+    const decide = async (approve) => {
+      $('approve').disabled = $('deny').disabled = true
+      const call = approve ? supabase.auth.oauth.approveAuthorization : supabase.auth.oauth.denyAuthorization
+      const { data: out, error: err } = await call.call(supabase.auth.oauth, authorizationId, { skipBrowserRedirect: true })
+      sessionStorage.removeItem('virlin_authorization_id')
+      if (err) { status('That did not work: ' + err.message, true); return }
+      $('doneText').textContent = approve ? 'Allowed. Taking you back…' : 'Denied. Taking you back…'
+      show('done')
+      location.replace(out.redirect_url)
+    }
+    $('approve').onclick = () => decide(true)
+    $('deny').onclick = () => decide(false)
+  }
+  main().catch((e) => status('Something went wrong: ' + (e?.message || e), true))
+</script>
+</body>
+</html>
