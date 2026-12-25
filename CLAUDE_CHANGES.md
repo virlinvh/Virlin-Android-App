@@ -2067,3 +2067,21 @@ Done - extend that table column-wise and row-wise - I don't want to see the popu
   only, replaces the `apk-latest` branch with one fresh commit holding just the newest
   `Virlin-debug-<short sha>.apk` and a `SOURCE_COMMIT` file. Old APKs are not kept (~29 MB total).
   Pushes to `apk-latest` are ignored by the workflow. No other branch is rewritten.
+
+---
+
+## 2026-12-22 — Agent control phase 1 (read only): Claude can read the Virlin day
+
+**Requested by:** User ("Start phase 1" of the agent control plan; answers to the plan's 7 questions: "Go with your picks").
+
+**Status:** Backend live (Supabase project `virlin-agent`, MCP Edge Function `mcp`). App code on branch
+`claude/project-thread-0penpk`; built by GitHub Actions. Not yet tested on a phone or against Claude's
+real sign-in: that needs the user's Google sign-in setup (see `docs/AGENT_CONTROL.md`).
+
+New: `platform/agent/*` (AgentLink, AgentCloud, AgentSessionStore, AgentSnapshotBuilder,
+AgentSnapshotWorker), `ui/apps/ConnectAgentsScreen.kt`, `supabase/` (Edge Function, consent page,
+migration record), `docs/AGENT_CONTROL.md`, `AgentSnapshotBuilderTest`.
+Changed: Apps Settings gets a "Connect AI agents" row; nav route `connect_agents`; MainActivity hands
+`virlin://auth-callback` to AgentLink; manifest intent filter; backup rules exclude
+`virlin_agent_link.xml`; dependency `androidx.work:work-runtime-ktx:2.9.1`; CI also builds this branch.
+No Room schema change. Now UI, Orb and Agent sheet untouched.

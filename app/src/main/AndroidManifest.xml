@@ -49,6 +49,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="virlin" android:host="note" android:pathPrefix="/" />
             </intent-filter>
+            <!-- Connect AI agents: Google sign-in returns here (virlin://auth-callback?code=...). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="virlin" android:host="auth-callback" />
+            </intent-filter>
         </activity>
 
         <activity

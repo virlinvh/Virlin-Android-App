@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.sp
 const val AppsSettingsRoute = "apps_settings"
 const val AppsSettingsScreenTag = "apps_settings_screen"
 const val AppsSettingsCustomizationRowTag = "apps_settings_customization"
+const val AppsSettingsAgentsRowTag = "apps_settings_agents"
 
 private val Cream = Color(0xFFF9F8F5)
 private val Ink = Color(0xFF192019)
@@ -44,6 +46,7 @@ fun AppsSettingsScreen(
     onBack: () -> Unit,
     onOpenCustomization: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenAgents: (() -> Unit)? = null,
 ) {
     Column(modifier.fillMaxSize().testTag(AppsSettingsScreenTag).background(Cream)) {
         Row(
@@ -79,6 +82,28 @@ fun AppsSettingsScreen(
                 Text("Now accent and dock colour", color = Muted, fontSize = 13.sp)
             }
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Muted)
+        }
+        if (onOpenAgents != null) {
+            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier
+                    .padding(horizontal = 20.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color.White)
+                    .testTag(AppsSettingsAgentsRowTag)
+                    .semantics { contentDescription = "Connect AI agents" }
+                    .clickable(role = Role.Button, onClick = onOpenAgents)
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.SmartToy, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                    Text("Connect AI agents", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                    Text("Let Claude read your Virlin day", color = Muted, fontSize = 13.sp)
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Muted)
+            }
         }
     }
 }

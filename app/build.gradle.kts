@@ -85,6 +85,8 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("org.jsoup:jsoup:1.23.2")
+    // Connect AI agents: background summary upload (agent control phase 1).
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     // ---- Room: durable local persistence behind WorkStreamRepository (Pass 5) ----
     implementation("androidx.room:room-runtime:2.6.1")

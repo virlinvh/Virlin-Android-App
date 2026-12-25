@@ -4,10 +4,13 @@
         <include domain="sharedpref" path="."/>
         <include domain="database" path="."/>
         <include domain="file" path="."/>
+        <!-- Connect AI agents sign-in: never backed up (its key lives only in this phone's Keystore). -->
+        <exclude domain="sharedpref" path="virlin_agent_link.xml"/>
     </cloud-backup>
     <device-transfer>
         <include domain="sharedpref" path="."/>
         <include domain="database" path="."/>
         <include domain="file" path="."/>
+        <exclude domain="sharedpref" path="virlin_agent_link.xml"/>
     </device-transfer>
 </data-extraction-rules>
