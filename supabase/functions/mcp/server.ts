@@ -275,7 +275,7 @@ function buildServer(cfg: Config, caller: Caller) {
         'only while Virlin is open on it; a command that waits more than 15 minutes is dropped. Report the result ' +
         'in plain words. When a tool says Virlin needs a choice, ask the user and call the same tool again with ' +
         'the chosen value; never pick for them. Only one thing can be in Focus at a time: starting a timer sets the ' +
-        'current Focus aside (it is kept as Ready, its time saved).',
+        'current Focus aside with its time saved. External work has no Focus timer; it shows in Working For You.',
     },
   )
   const now = () => (cfg.now ? cfg.now() : new Date())
@@ -399,7 +399,7 @@ function buildServer(cfg: Config, caller: Caller) {
       description:
         'Start the Focus timer on a task or WorkStream (by name, or the id shown in brackets by the read tools). ' +
         'For a WorkStream it starts on its current task, or the next open task. Whatever was in Focus before is set ' +
-        'aside as Ready with its time saved. Runs on the phone while Virlin is open.',
+        'aside with its time saved. Runs on the phone while Virlin is open.',
       inputSchema: {
         target: z.string().min(1).max(200).describe('Task or WorkStream name, its id, or a value Virlin offered as a choice'),
       },

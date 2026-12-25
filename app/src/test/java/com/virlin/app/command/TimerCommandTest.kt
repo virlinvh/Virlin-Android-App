@@ -82,7 +82,7 @@ class TimerCommandTest {
         val r = f.run(Control.StartTimer(TargetRef.Named("Record audio")))
         assertTrue(r.toString(), r is CommandResult.Executed)
         assertEquals(WorkStreamState.FOCUS, f.state("t2"))
-        assertEquals(WorkStreamState.READY, f.state("t1"))
+        assertEquals("a displaced task keeps its time and waits paused", WorkStreamState.PAUSED, f.state("t1"))
         assertEquals("single Focus", 1, f.repo.allFocusSessions().count { it.isOpen })
     }
 
@@ -101,6 +101,13 @@ class TimerCommandTest {
         val chosen = f.engine.choose(clarification, clarification.candidates[1].value)
         assertTrue(chosen.toString(), chosen is Outcome.Done && chosen.result is CommandResult.Executed)
         assertEquals(WorkStreamState.FOCUS, f.state("c2"))
+    }
+
+    @Test fun externalWorkHasNoFocusTimer() = runTest {
+        val f = taskFixture(task("t1", "Render video").copy(executionPreference = com.virlin.app.domain.model.ExecutionPreference.EXTERNAL))
+        val r = f.run(Control.StartTimer(TargetRef.Named("Render video")))
+        assertTrue(r.toString(), r is CommandResult.Rejected && r.reason.contains("external"))
+        assertNull(f.repo.allFocusSessions().firstOrNull())
     }
 
     @Test fun anAmbiguousNameAsks() = runTest {

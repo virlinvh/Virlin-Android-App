@@ -121,11 +121,19 @@ class CommandExecutor(
             ws.activeTaskId?.let { id -> repository.getTask(id)?.takeIf { !it.status.isTerminal }?.id }
                 ?: (actions.nextTaskCandidate(ws.id) as? ActionResult.Success)?.value?.id
         }
-        if (itemId == null) return map(actions.focusStream(c.workItemId), c) { o ->
+        if (itemId == null) return timerStart(actions.focusStream(c.workItemId), c) { o ->
             "Started the timer on ${o.focused.title}" + (o.displaced?.let { d -> " · ${d.title} set aside" } ?: "") }
-        return map(actions.startFocus(itemId), c) { o ->
+        return timerStart(actions.startFocus(itemId), c) { o ->
             "Started the timer on ${o.target.workItem.title}" + (o.displaced?.takeIf { it.id != o.focused.id }?.let { d -> " · ${d.title} set aside" } ?: "") }
     }
+    /** Start-specific refusals in words the assistant can pass on; everything else maps as usual. */
+    private fun <T> timerStart(r: ActionResult<T>, c: ResolvedCommand.StartTimer, summary: (T) -> String): CommandResult =
+        when ((r as? ActionResult.Rejected)?.reason) {
+            DomainError.NotExternalExecution -> CommandResult.Rejected("${c.title} is external work, so it has no Focus timer. It runs in Working For You instead.")
+            DomainError.AlreadyFocused -> CommandResult.Rejected("The timer on ${c.title} is already running")
+            is DomainError.PlacementRejected -> CommandResult.Rejected((r as ActionResult.Rejected).reason.let { (it as DomainError.PlacementRejected).reason })
+            else -> map(r, c, summary)
+        }
     /** Leave a named FOCUS stream (optional HUMAN return); a named Task is set as the position being left first, so the snapshot keeps it. */
     private suspend fun leave(c: ResolvedCommand.LeaveStream): CommandResult {
         position(c.streamId, c.activeTaskId, c)?.let { return it }

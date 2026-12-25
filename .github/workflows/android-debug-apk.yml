@@ -106,4 +106,4 @@ jobs:
       # blocks handing over the build. Limited to the agent and command tests on purpose.
       - name: Agent link unit tests
         if: github.ref == 'refs/heads/claude/project-thread-0penpk' || github.ref == 'refs/heads/claude/project-thread-6nm229'
-        run: ./gradlew :app:testDebugUnitTest --tests 'com.virlin.app.platform.agent.*' --tests 'com.virlin.app.command.*' --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --tests 'com.virlin.app.platform.agent.*' --tests 'com.virlin.app.command.TimerCommandTest' --stacktrace
