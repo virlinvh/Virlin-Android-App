@@ -2085,3 +2085,25 @@ Changed: Apps Settings gets a "Connect AI agents" row; nav route `connect_agents
 `virlin://auth-callback` to AgentLink; manifest intent filter; backup rules exclude
 `virlin_agent_link.xml`; dependency `androidx.work:work-runtime-ktx:2.9.1`; CI also builds this branch.
 No Room schema change. Now UI, Orb and Agent sheet untouched.
+
+---
+
+## 2026-12-25 — Agent control phase 2: assistants control timers
+
+**Requested by:** User ("Start phase 2").
+
+**Status:** Supabase migration `agent_phase2_commands` applied and Edge Function `mcp` v3 deployed (8 new
+tools). App code on branch `claude/project-thread-6nm229`, built by GitHub Actions. See `docs/AGENT_CONTROL.md`.
+
+New: `VirlinCommand.Control.StartTimer / PauseTimer / ResumeTimer / StopTimer / PauseAllTimers /
+ResumeAllTimers` with resolver and executor cases (existing actions only), `platform/agent/AgentRemoteCommand.kt`,
+`platform/agent/AgentCommandRelay.kt`, `TimerCommandTest`, `AgentRemoteCommandTest`,
+`supabase/migrations/20261225030000_agent_phase2_commands.sql`.
+Changed: `AgentLink` (relay lifecycle, control switch, last request), `AgentSessionStore` (control switch,
+last request), `AgentSnapshotBuilder` (`appOnScreen`), `ConnectAgentsScreen` (timer switch and last request
+line), MCP `server.ts` / `render.ts`, CI runs the timer tests on this branch.
+No Room schema change. Now UI, Orb, Agent sheet and shared roots untouched.
+
+Pre-existing, not caused by this change: 14 tests in `CommandEngineTest`, `DeterministicOnlyTest` and
+`TextCommandIntegrationTest` fail because `DemoHierarchySeed` no longer contains ids such as `p_q17`
+(seed changed in 6851882). CI runs only `TimerCommandTest` from that package.

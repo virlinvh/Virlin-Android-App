@@ -1,4 +1,4 @@
-# Agent control (remote assistants) — phase 1, read only
+# Agent control (remote assistants) — phase 1 read, phase 2 timers
 
 Requested by the user on 2026-12-22 ("Start phase 1" of the plan doc *Virlin agent control: backend and
 MCP plan*). Assistants such as Claude can READ the user's Virlin day through an MCP connector. Nothing
@@ -41,3 +41,41 @@ together and bump `schema` when a field changes meaning.
 - `app/src/test/.../platform/agent/AgentSnapshotBuilderTest.kt` (Robolectric), run in CI on the agent branch.
 - MCP server: a local Node harness drives `handleRequest` with a fake Supabase (`node --experimental-strip-types`),
   covering 401 + `WWW-Authenticate`, protected-resource metadata, `initialize`, `tools/list`, every tool.
+
+## Phase 2: timer control (2026-12-25)
+
+Requested by the user ("Start phase 2"). Assistants can start, pause, resume and stop timers, and pause
+or resume all timers, while Virlin is open on the phone.
+
+Flow: MCP write tool → row in `agent_commands` (Supabase) → `AgentCommandRelay` on the phone (polls every
+3 s, only while Virlin is on screen, signed in, sharing on and "Let assistants control my timers" on) →
+`claim_agent_commands` (pending → claimed in one statement, so each row runs once) → `AgentRemoteCommand.decode`
+→ `VirlinGraph.commands.submit` (resolver → executor → `VirlinActions`) → `finish_agent_command` → fresh summary.
+The MCP tool waits up to 20 s for the outcome, then answers "queued".
+
+| MCP tool | Row kind | VirlinCommand | Action |
+|---|---|---|---|
+| `virlin_start_timer(target)` | `start_timer` | `Control.StartTimer` | `startFocus` (Task, or WorkStream's open current/next task) / `focusStream` |
+| `virlin_pause_timer` | `pause_timer` | `Control.PauseTimer` | `suspendFocusClock` (stays Current Focus) |
+| `virlin_resume_timer` | `resume_timer` | `Control.ResumeTimer` | `resumePausedFocus` |
+| `virlin_stop_timer(back?)` | `stop_timer` | `Control.StopTimer` | `leaveFocus` (Ready, or a HUMAN return time) |
+| `virlin_pause_all_timers(project?)` | `pause_all_timers` | `Control.PauseAllTimers` | `pauseAllTimers` |
+| `virlin_resume_all_timers(project?)` | `resume_all_timers` | `Control.ResumeAllTimers` | `resumeAllTimers` |
+
+Plus `virlin_command_status` and `virlin_cancel_command` (pending rows only).
+
+Rules:
+- The timer commands read the Current Focus from the execution view (`executionItems`), so a focused Task
+  under independent task execution counts. Older Control commands still read raw WorkStream state.
+- Ambiguous names and unclear return times come back as `needs_choice` with typed values (`task:<id>`,
+  time phrases); the assistant asks the user and calls again. Containers ask which subtask. External work
+  has no Focus timer and is refused.
+- Rows expire 15 minutes after they are sent; `claim_agent_commands` marks them `expired`. At most 30 commands
+  a minute per assistant. Only the owner session (no `client_id` claim) can claim or finish a row.
+- Phase 2 never runs commands while Virlin is closed (phase 3 adds a push to wake the app).
+- No confirmation is needed for timer commands; anything that needs one is refused until phone taps exist.
+- Schema record: `supabase/migrations/20261225030000_agent_phase2_commands.sql`. No Room schema change.
+- Snapshot gains `appOnScreen` (additive), so "paused" reads correctly when the user paused on purpose.
+
+Tests: `command/TimerCommandTest` (resolver + executor on in-memory repositories, with and without task
+execution) and `platform/agent/AgentRemoteCommandTest` (decode and outcome mapping), run in CI on the branch.
